@@ -31,6 +31,7 @@ namespace mother3 { void rom_fixups(std::uint8_t* rom, std::size_t size); }   //
 #include "mother3_save_view.h"
 #include "mother3_discord.h"
 #include "mother3_debug_menu.h"
+#include "mother3_update.h"
 #include "mother3_ui_font.h"
 #include "mother3_audio_mix.h"
 #include "mother3_challenges.h"
@@ -357,6 +358,13 @@ void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
         opts.ui_font_pixel_glyph = mother3::uifont::pixel_glyph;
     }
     opts.ui_game_audio_draw = mother3::audiomix::draw_audio_items;
+    // Ajuda > Verificar atualizações (its window comes after the debug menu's).
+    opts.ui_game_help_draw = mother3::update::draw_help_item;
+    opts.ui_game_windows_draw = [] { mother3::debugmenu::draw_windows(); mother3::update::draw_window(); };
+    opts.ui_game_windows_open = [] { return mother3::debugmenu::windows_open() || mother3::update::window_open(); };
+    opts.ui_game_windows_back = mother3::update::window_back;
+    opts.ui_game_quit_requested = mother3::update::quit_requested;
+    opts.ui_about_line = mother3::update::version_line();
     opts.ui_extra_items = kGameItems;
     opts.ui_extra_item_count = sizeof(kGameItems) / sizeof(kGameItems[0]);
     opts.ui_extra_persist_keys = kGamePersistKeys;
@@ -365,8 +373,6 @@ void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
     if (mother3::debugmenu::enabled()) {
         opts.ui_game_menu_title = mother3::debugmenu::menu_title();
         opts.ui_game_menu_draw = mother3::debugmenu::draw_menu;
-        opts.ui_game_windows_draw = mother3::debugmenu::draw_windows;
-        opts.ui_game_windows_open = mother3::debugmenu::windows_open;
         opts.ui_game_status = mother3::debugmenu::status_text;
         // Up Up Down Down Left Right Left Right B A (KEYINPUT bits), on the
         // controller or the keyboard: Ajuda > Sobre tells it.
@@ -396,6 +402,7 @@ void print_usage() {
 
 int main(int argc, char** argv) {
     gbarecomp::normalize_windows_args(&argc, &argv);   // folders with any letters in their names (win_paths.h)
+    mother3::update::start();
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0 ||
             std::strcmp(argv[i], "-h") == 0) {

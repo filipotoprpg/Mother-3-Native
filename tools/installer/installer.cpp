@@ -15,6 +15,11 @@
 // fields; --no-shortcut; --shortcut-dir D puts the shortcut there; --dpi N;
 // --quiet installs without a window (exit code 0 = ok, the message goes to
 // stderr).
+//
+// --update --exe F --wait PID is the game's own "Atualizar"
+// (src/mother3_update.cpp): waits for that process to end, updates the
+// installation F belongs to with the ROM and the BIOS already in it, and opens
+// the game again. Without them it asks for the two files as usual.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -37,13 +42,15 @@ using std::min;
 #include <shobjidl.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
-#include <memory>
+#include <initializer_list>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "resource.h"
@@ -172,6 +179,9 @@ bool read_file(const wstring& p, Bytes* out, std::uint64_t limit) {
     return ok;
 }
 
+bool updating = false;   // --update
+const wchar_t* elsewhere() { return updating ? L" e tente de novo." : L" ou escolha outra pasta."; }
+
 struct Failure { wstring text; };
 struct Cancelled {};
 
@@ -179,11 +189,12 @@ struct Cancelled {};
 
 [[noreturn]] void fail_write(const wstring& file, DWORD err) {
     if (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)
-        fail(L"Acabou o espaço no disco. Libere espaço ou escolha outra pasta.");
+        fail(wstring(L"Acabou o espaço no disco. Libere espaço") + elsewhere());
     if (err == ERROR_SHARING_VIOLATION || err == ERROR_USER_MAPPED_FILE || err == ERROR_LOCK_VIOLATION)
         fail(L"O arquivo \"" + leaf(file) + L"\" está em uso. Feche o jogo e tente de novo.");
     if (err == ERROR_ACCESS_DENIED || err == ERROR_WRITE_PROTECT)
-        fail(L"O Windows não deixou gravar \"" + leaf(file) + L"\". Se o jogo estiver aberto, feche-o. Se não, escolha outra pasta.");
+        fail(L"O Windows não deixou gravar \"" + leaf(file) + L"\". Se o jogo estiver aberto, feche-o" +
+             (updating ? L" e tente de novo." : L". Se não, escolha outra pasta."));
     fail(L"Não foi possível gravar \"" + leaf(file) + L"\" (erro " + std::to_wstring(err) + L" do Windows).");
 }
 
@@ -334,6 +345,8 @@ void check(Pick* k, bool rom, const wstring& path) {
 
 struct Job {
     wstring dir, shortcut_dir;   // shortcut_dir empty: the desktop
+    wstring exe = kExe;          // (an update keeps the name the player gave the program)
+    HANDLE game = nullptr;       // an update: the running game, waited for before anything is replaced
     bool shortcut = true;
     std::atomic<bool> cancel{false};
     std::function<void(double, const wchar_t*)> progress = [](double, const wchar_t*) {};
@@ -436,7 +449,7 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
     ULARGE_INTEGER room{};
     if (GetDiskFreeSpaceExW(dir.c_str(), &room, nullptr, nullptr) && room.QuadPart < need)
         fail(L"São precisos " + std::to_wstring((need >> 20) + 1) + L" MB livres no disco, e só há " +
-             std::to_wstring(room.QuadPart >> 20) + L" MB. Libere espaço ou escolha outra pasta.");
+             std::to_wstring(room.QuadPart >> 20) + L" MB. Libere espaço" + elsewhere());
     if (!make_dirs(tmp)) fail(L"O Windows não deixou gravar em \"" + dir + L"\". Escolha outra pasta.");
     SetFileAttributesW(longp(tmp).c_str(), FILE_ATTRIBUTE_HIDDEN);
 
@@ -496,12 +509,14 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
 
     // 4. into place (a rename each, on the same disk); the game first: when it
     // is running, that is the one that fails, before anything else changed.
+    for (int i = 0; j.game && i < 300 && WaitForSingleObject(j.game, 100) == WAIT_TIMEOUT; ++i)
+        if (j.cancel) throw Cancelled{};
     if (j.cancel) throw Cancelled{};
     j.progress(0.98, L"Finalizando");
     std::stable_sort(files.begin(), files.end(), [](const Entry& a, const Entry& b) { return (a.path == kExe) > (b.path == kExe); });
     for (const Entry& e : files) {
         if (e.kind == 2) continue;
-        const wstring to = dir + L"\\" + e.path;
+        const wstring to = dir + L"\\" + (e.path == kExe ? j.exe : e.path);
         if (e.kind == 1 && exists(to)) continue;   // the player's own settings stay
         if (!make_dirs(parent(to))) fail_write(parent(to), GetLastError());
         if (!MoveFileExW(longp(tmp + L"\\" + e.path).c_str(), longp(to).c_str(), MOVEFILE_REPLACE_EXISTING)) fail_write(to, GetLastError());
@@ -535,13 +550,31 @@ wstring default_dir() {
 }
 
 // ---- the window ------------------------------------------------------------------
+// The look of the port's menu (gbarecomp/src/runtime/runtime_menu_bar.cpp): its
+// letters, colours, corners and the bar that is also the title bar, over the
+// black of the title screen. Sizes are the port's at 100%.
 
 namespace gp = Gdiplus;
-constexpr int kW = 720, kH = 540;
+constexpr float kBarH = 30.0f, kLineH = 22.0f, kWinButton = 57.0f;
+constexpr int kW = 720, kH = 560;
 constexpr UINT WM_APP_PROGRESS = WM_APP + 1, WM_APP_DONE = WM_APP + 2;
 
 enum Page { kChoose, kWorking, kDone, kFailed };
-enum Id { kNone, kPickRom, kPickBios, kChangeDir, kShortcut, kInstall, kPlay, kOpenDir, kBack };
+enum Id { kNone, kPickRom, kPickBios, kChangeDir, kShortcut, kInstall, kPlay, kOpenDir, kBack, kMinimize, kClose };
+
+struct Rgb { float r, g, b, a; };
+constexpr Rgb kInk{1, 1, 1, 1}, kSoft{.62f, .62f, .66f, 1}, kTitle{.5f, .5f, .5f, 1}, kWarn{1, .75f, .3f, 1},
+    kBarBg{.07f, .07f, .09f, 1}, kPanel{.09f, .09f, .11f, 1}, kEdge{1, 1, 1, .10f}, kFrame{.18f, .18f, .22f, 1},
+    kHot{.28f, .48f, .82f, .80f}, kPress{.30f, .52f, .90f, 1}, kMain{.24f, .40f, .68f, 1}, kMainHot{.28f, .48f, .82f, 1},
+    kCheckInk{.45f, .70f, 1, 1}, kCloseHot{.78f, .17f, .17f, 1}, kClosePress{.62f, .12f, .12f, 1};
+
+struct Box {
+    float x, y, w, h;
+    bool has(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+struct Glyph { std::uint16_t cp; std::int8_t left; std::uint8_t width, height; std::int8_t top; std::uint8_t advance, pad; std::uint16_t rows[16]; };
+static_assert(sizeof(Glyph) == 40, "font.py writes this record");
 
 struct Ui {
     HWND wnd = nullptr;
@@ -549,11 +582,13 @@ struct Ui {
     Page page = kChoose;
     Pick rom, bios;
     wstring dir;
-    bool shortcut = true, checking = false, close_after = false;
+    bool shortcut = true, close_after = false;
     Id hot = kNone, down = kNone, focus = kNone;
     bool show_focus = false;
     UINT dpi = 0;   // --dpi
     std::unique_ptr<gp::Image> logo;
+    const Glyph* font = nullptr;
+    std::size_t glyphs = 0;
     Job job;
     std::thread worker;
     std::atomic<int> permille{0};
@@ -561,177 +596,268 @@ struct Ui {
     wstring error;
 } g;
 
-struct Hit { Id id; gp::RectF r; };
+const Glyph* glyph(wchar_t ch) {
+    const Glyph* e = g.font + g.glyphs;
+    const Glyph* i = std::lower_bound(g.font, e, ch, [](const Glyph& a, wchar_t c) { return a.cp < c; });
+    return i != e && i->cp == ch ? i : nullptr;
+}
 
-gp::RectF card(int i) { return gp::RectF(60.0f, 200.0f + 80.0f * float(i), 600.0f, 68.0f); }
+// The picture, drawn here pixel by pixel: the letters are made of whole
+// pixels, and every one covers its exact area at any Windows scale.
+struct Canvas {
+    int w = 0, h = 0;
+    float k = 1.0f;
+    std::vector<std::uint32_t> px;
+
+    void dot(int x, int y, const Rgb& c, float cover) {
+        const float a = c.a * cover;
+        if (x < 0 || y < 0 || x >= w || y >= h || a <= 0.0f) return;
+        std::uint32_t& p = px[std::size_t(y) * std::size_t(w) + std::size_t(x)];
+        const auto mix = [&](int at, float v) {
+            const float o = float(p >> at & 255u);
+            return std::uint32_t(o + (v * 255.0f - o) * a + 0.5f) << at;
+        };
+        p = mix(16, c.r) | mix(8, c.g) | mix(0, c.b);
+    }
+    float snap(float v) const { return std::floor(v * k + 0.5f); }
+
+    // dist(x, y): signed distance to the shape's edge in screen pixels.
+    template <class F> void shape(float x0, float y0, float x1, float y1, const Rgb& c, F dist) {
+        for (int y = int(std::floor(y0)) - 1; y <= int(y1) + 1; ++y)
+            for (int x = int(std::floor(x0)) - 1; x <= int(x1) + 1; ++x)
+                dot(x, y, c, std::clamp(0.5f - dist(float(x) + 0.5f, float(y) + 0.5f), 0.0f, 1.0f));
+    }
+    static float round_box(float x, float y, float x0, float y0, float x1, float y1, float r) {
+        const float dx = std::fabs(x - (x0 + x1) * 0.5f) - (x1 - x0) * 0.5f + r, dy = std::fabs(y - (y0 + y1) * 0.5f) - (y1 - y0) * 0.5f + r;
+        return std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - r;
+    }
+    void fill(const Box& b, const Rgb& c, float radius = 0.0f) {
+        const float x0 = snap(b.x), y0 = snap(b.y), x1 = snap(b.x + b.w), y1 = snap(b.y + b.h), r = radius * k;
+        shape(x0, y0, x1, y1, c, [=](float x, float y) { return round_box(x, y, x0, y0, x1, y1, r); });
+    }
+    void frame(const Box& b, const Rgb& c, float radius = 0.0f) {
+        const float x0 = snap(b.x), y0 = snap(b.y), x1 = snap(b.x + b.w), y1 = snap(b.y + b.h), r = radius * k, t = std::max(1.0f, std::floor(k));
+        shape(x0, y0, x1, y1, c, [=](float x, float y) {
+            const float d = round_box(x, y, x0, y0, x1, y1, r);
+            return std::max(d, -d - t);
+        });
+    }
+    // A stroke with square ends, both longer by `more`.
+    static float stroke(float x, float y, float ax, float ay, float bx, float by, float t, float more) {
+        const float len = std::hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+        const float along = (x - ax) * ux + (y - ay) * uy, across = (x - ax) * uy - (y - ay) * ux;
+        return std::max(std::fabs(across) - t * 0.5f, std::fabs(along - len * 0.5f) - len * 0.5f - more);
+    }
+    void check(float x, float y, const Rgb& c, float size = 19.0f) {   // (ImGui's own mark)
+        const float t = size / 5.0f * k, sz = size * 0.9f * k, third = sz / 3.0f;
+        const float bx = x * k + t * 0.25f + third, by = y * k + t * 0.25f + sz - third * 0.5f, j = t * 0.5f * 0.7071f;   // j: the corner, square
+        shape(bx - third - t, by - 2 * third - t, bx + 2 * third + t, by + t, c, [=](float u, float v) {
+            return std::min(stroke(u, v, bx - third, by - third, bx + j, by + j, t, 0.0f), stroke(u, v, bx - j, by + j, bx + 2 * third, by - 2 * third, t, 0.0f));
+        });
+    }
+
+    // Letters: 1.5 screen pixels per font pixel, the size of the port's menu.
+    // A character the game's letters lack (a folder named in another alphabet)
+    // comes from Windows' font. `y`: top of the line (22 pixels at 1.5). Returns
+    // the width.
+    float text(float x, float y, const wstring& s, const Rgb& c, float size = 1.5f, bool draw = true) {
+        const float s1 = size * k, start = std::floor(x * k + 0.5f), base = std::floor((y + 11.0f * size) * k + 0.5f);
+        float pen = start;
+        for (std::size_t i = 0; i < s.size();) {
+            if (const Glyph* q = glyph(s[i])) {
+                if (draw) letter(*q, pen + float(q->left) * s1, base - float(q->top) * s1, s1, c);
+                pen += float(q->advance) * s1;
+                ++i;
+                continue;
+            }
+            std::size_t e = i;
+            while (e < s.size() && !glyph(s[e])) ++e;
+            pen += foreign(s.substr(i, e - i), pen, base, 10.7f * s1, c, draw);
+            i = e;
+        }
+        return (pen - start) / k;
+    }
+    float width(const wstring& s, float size = 1.5f) { return text(0, 0, s, kInk, size, false); }
+    void centered(const Box& b, float y, const wstring& s, const Rgb& c, float size = 1.5f) { text(b.x + (b.w - width(s, size)) * 0.5f, y, s, c, size); }
+    void letter(const Glyph& q, float x0, float y0, float s, const Rgb& c) {
+        const auto over = [s](float a0, int i, float o) { return std::max(0.0f, std::min(a0 + 1.0f, o + float(i + 1) * s) - std::max(a0, o + float(i) * s)); };
+        for (int y = int(std::floor(y0)); float(y) < y0 + float(q.height) * s; ++y)
+            for (int x = int(std::floor(x0)); float(x) < x0 + float(q.width) * s; ++x) {
+                float a = 0.0f;
+                for (int j = std::max(0, int((float(y) - y0) / s)); j < q.height && y0 + float(j) * s < float(y + 1); ++j)
+                    for (int i = std::max(0, int((float(x) - x0) / s)); i < q.width && x0 + float(i) * s < float(x + 1); ++i)
+                        if (q.rows[j] & (0x8000u >> i)) a += over(float(y), j, y0) * over(float(x), i, x0);
+                dot(x, y, c, std::min(a, 1.0f));
+            }
+    }
+    float foreign(const wstring& s, float x, float base, float size, const Rgb& c, bool draw) {
+        std::uint32_t none = 0;
+        gp::Bitmap bmp(draw ? w : 1, draw ? h : 1, draw ? w * 4 : 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(draw ? px.data() : &none));
+        gp::Graphics to(&bmp);
+        gp::FontFamily fam(L"Segoe UI");
+        const gp::FontFamily* f = fam.IsAvailable() ? &fam : gp::FontFamily::GenericSansSerif();
+        gp::Font font(f, size, gp::FontStyleRegular, gp::UnitPixel);
+        gp::StringFormat fmt(gp::StringFormat::GenericTypographic());
+        fmt.SetFormatFlags(fmt.GetFormatFlags() | gp::StringFormatFlagsMeasureTrailingSpaces | gp::StringFormatFlagsNoWrap);
+        gp::RectF r;
+        to.MeasureString(s.c_str(), int(s.size()), &font, gp::PointF(0, 0), &fmt, &r);
+        if (draw) {
+            to.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
+            const auto v = [](float q) { return BYTE(q * 255.0f + 0.5f); };
+            gp::SolidBrush b(gp::Color(v(c.a), v(c.r), v(c.g), v(c.b)));
+            to.DrawString(s.c_str(), int(s.size()), &font, gp::PointF(x, base - size * float(f->GetCellAscent(0)) / float(f->GetEmHeight(0))), &fmt, &b);
+            to.Flush(gp::FlushIntentionSync);
+        }
+        return r.Width + k;
+    }
+
+    // "C:\Jogos\...\MOTHER 3": the start and the end, what fits of them.
+    wstring shorten(const wstring& s, float room) {
+        if (width(s) <= room) return s;
+        const std::size_t head = s.size() > 3 && s[1] == L':' ? 3 : 0;
+        for (std::size_t n = head + 1; n < s.size(); ++n) {
+            const wstring t = s.substr(0, head) + L"..." + s.substr(n);
+            if ((!head || s[n] == L'\\') && width(t) <= room) return t;
+        }
+        for (std::size_t n = head + 1; n < s.size(); ++n)
+            if (const wstring t = s.substr(0, head) + L"..." + s.substr(n); width(t) <= room) return t;
+        return L"...";
+    }
+    std::vector<wstring> wrap(const wstring& s, float room) {
+        std::vector<wstring> out(1);
+        for (std::size_t i = 0; i < s.size();) {
+            std::size_t e = s.find(L' ', i);
+            e = e == wstring::npos ? s.size() : e + 1;
+            const wstring word = s.substr(i, e - i);
+            if (!out.back().empty() && width(out.back() + word) > room) out.emplace_back();
+            for (const wchar_t ch : word) {   // (a path longer than the line is cut)
+                if (width(out.back() + ch) > room) out.emplace_back();
+                out.back() += ch;
+            }
+            i = e;
+        }
+        return out;
+    }
+    void picture(gp::Image* from, float x, float y, float pw) {
+        if (!from || !from->GetWidth()) return;
+        gp::Bitmap bmp(w, h, w * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(px.data()));
+        gp::Graphics to(&bmp);
+        to.SetInterpolationMode(gp::InterpolationModeHighQualityBicubic);
+        to.SetPixelOffsetMode(gp::PixelOffsetModeHighQuality);
+        to.DrawImage(from, gp::RectF(x * k, y * k, pw * k, pw * k * float(from->GetHeight()) / float(from->GetWidth())));
+        to.Flush(gp::FlushIntentionSync);
+    }
+} cv;
+
+// ---- the pages -----------------------------------------------------------------------
+
+struct Hit { Id id; Box r; };
+
+constexpr Box kAll{60.0f, 0.0f, 600.0f, float(kH)};   // the column everything is in
+Box card(int i) { return {kAll.x, 220.0f + 72.0f * float(i), kAll.w, 64.0f}; }
 
 std::vector<Hit> hits() {
     std::vector<Hit> v;
     if (g.page == kChoose) {
-        for (int i = 0; i < 2; ++i) {
-            const gp::RectF c = card(i);
-            v.push_back({i ? kPickBios : kPickRom, gp::RectF(c.X + c.Width - 126.0f, c.Y + 16.0f, 110.0f, 36.0f)});
+        for (int i = 0; i < 3; ++i) {
+            const Box c = card(i);
+            v.push_back({i == 0 ? kPickRom : i == 1 ? kPickBios : kChangeDir, {c.x + c.w - 124.0f, c.y + 17.0f, 110.0f, kBarH}});
         }
-        v.push_back({kChangeDir, gp::RectF(590.0f, 366.0f, 70.0f, 26.0f)});
-        v.push_back({kShortcut, gp::RectF(60.0f, 398.0f, 270.0f, 26.0f)});
-        v.push_back({kInstall, gp::RectF(230.0f, 440.0f, 260.0f, 48.0f)});
+        v.push_back({kShortcut, {kAll.x, 441.0f, cv.width(L"Criar atalho na área de trabalho") + 32.0f, kLineH}});
+        v.push_back({kInstall, {230.0f, 478.0f, 260.0f, 38.0f}});
     } else if (g.page == kDone) {
-        v.push_back({kPlay, gp::RectF(140.0f, 400.0f, 210.0f, 48.0f)});
-        v.push_back({kOpenDir, gp::RectF(370.0f, 400.0f, 210.0f, 48.0f)});
+        v.push_back({kPlay, {150.0f, 400.0f, 200.0f, 38.0f}});
+        v.push_back({kOpenDir, {370.0f, 400.0f, 200.0f, 38.0f}});
+    } else if (g.page == kFailed && updating) {
+        v.push_back({kInstall, {150.0f, 400.0f, 200.0f, 38.0f}});
+        v.push_back({kPlay, {370.0f, 400.0f, 200.0f, 38.0f}});
     } else if (g.page == kFailed) {
-        v.push_back({kBack, gp::RectF(255.0f, 400.0f, 210.0f, 48.0f)});
+        v.push_back({kBack, {260.0f, 400.0f, 200.0f, 38.0f}});
     }
+    v.push_back({kMinimize, {float(kW) - 2 * kWinButton, 0, kWinButton, kBarH}});
+    v.push_back({kClose, {float(kW) - kWinButton, 0, kWinButton, kBarH}});
     return v;
 }
 
 bool enabled(Id id) { return id != kInstall || (g.rom.ok && g.bios.ok); }
 
-void round_path(gp::GraphicsPath* p, const gp::RectF& r, float rad) {
-    const float d = rad * 2.0f;
-    p->AddArc(r.X, r.Y, d, d, 180, 90);
-    p->AddArc(r.X + r.Width - d, r.Y, d, d, 270, 90);
-    p->AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0, 90);
-    p->AddArc(r.X, r.Y + r.Height - d, d, d, 90, 90);
-    p->CloseFigure();
-}
-
-void fill_round(gp::Graphics& c, const gp::RectF& r, float rad, gp::Color fill, gp::Color line = gp::Color(0, 0, 0, 0)) {
-    gp::GraphicsPath p;
-    round_path(&p, r, rad);
-    gp::SolidBrush b(fill);
-    c.FillPath(&b, &p);
-    if (line.GetAlpha()) {
-        gp::Pen pen(line, 1.0f);
-        c.DrawPath(&pen, &p);
-    }
-}
-
-enum Align { kLeft, kCenter };
-
-void text(gp::Graphics& c, const wstring& s, const gp::RectF& r, float size, bool bold, gp::Color col, Align al = kLeft,
-          bool path = false, bool wrap = false) {
-    gp::FontFamily fam(L"Segoe UI");   // (every Windows since Vista)
-    gp::Font font(fam.IsAvailable() ? &fam : gp::FontFamily::GenericSansSerif(), size, bold ? gp::FontStyleBold : gp::FontStyleRegular, gp::UnitPixel);
-    gp::StringFormat fmt(gp::StringFormat::GenericTypographic());
-    if (!wrap) fmt.SetFormatFlags(fmt.GetFormatFlags() | gp::StringFormatFlagsNoWrap);
-    else fmt.SetFormatFlags(fmt.GetFormatFlags() & ~gp::StringFormatFlagsNoWrap);
-    fmt.SetTrimming(path ? gp::StringTrimmingEllipsisPath : gp::StringTrimmingEllipsisCharacter);
-    fmt.SetAlignment(al == kCenter ? gp::StringAlignmentCenter : gp::StringAlignmentNear);
-    fmt.SetLineAlignment(wrap ? gp::StringAlignmentNear : gp::StringAlignmentCenter);
-    gp::SolidBrush b(col);
-    c.DrawString(s.c_str(), -1, &font, r, &fmt, &b);
-}
-
-const gp::Color kInk(255, 240, 240, 242), kSoft(255, 160, 164, 174), kCard(255, 24, 26, 32), kLine(255, 48, 52, 62),
-    kGood(255, 98, 190, 116), kBad(255, 240, 120, 108), kWood(255, 196, 124, 58), kWoodHot(255, 214, 142, 74);
-
-void tick(gp::Graphics& c, float x, float y, float s, gp::Color col, float w) {
-    gp::Pen p(col, w);
-    p.SetLineCap(gp::LineCapRound, gp::LineCapRound, gp::DashCapRound);
-    p.SetLineJoin(gp::LineJoinRound);
-    const gp::PointF pt[3] = {{x + s * 0.26f, y + s * 0.53f}, {x + s * 0.44f, y + s * 0.70f}, {x + s * 0.75f, y + s * 0.34f}};
-    c.DrawLines(&p, pt, 3);
-}
-
-void button(gp::Graphics& c, const Hit& h, const wstring& label, bool primary) {
-    const bool on = enabled(h.id), hot = g.hot == h.id && on, down = hot && g.down == h.id;
-    gp::Color fill = primary ? (hot ? kWoodHot : kWood) : (hot ? gp::Color(255, 58, 63, 75) : gp::Color(255, 42, 46, 56));
-    if (down) fill = primary ? gp::Color(255, 170, 104, 44) : gp::Color(255, 34, 37, 46);
-    if (!on) fill = gp::Color(255, 34, 36, 43);
-    fill_round(c, h.r, 8.0f, fill);
-    if (g.show_focus && g.focus == h.id) {
-        gp::GraphicsPath p;
-        gp::RectF r = h.r;
-        r.Inflate(3.0f, 3.0f);
-        round_path(&p, r, 10.0f);
-        gp::Pen pen(gp::Color(255, 230, 230, 235), 1.5f);
-        c.DrawPath(&pen, &p);
-    }
-    text(c, label, h.r, primary ? 18.0f : 15.0f, primary, on ? (primary ? gp::Color(255, 255, 255, 255) : kInk) : gp::Color(255, 104, 108, 118), kCenter);
-}
-
-const Hit* find(const std::vector<Hit>& v, Id id) {
-    for (const Hit& h : v)
-        if (h.id == id) return &h;
-    return nullptr;
-}
-
-void draw(gp::Graphics& c) {
-    c.SetSmoothingMode(gp::SmoothingModeAntiAlias);
-    c.SetInterpolationMode(gp::InterpolationModeHighQualityBicubic);
-    c.SetPixelOffsetMode(gp::PixelOffsetModeHighQuality);
-    c.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
-    c.Clear(gp::Color(255, 0, 0, 0));
-    c.ScaleTransform(g.k, g.k);
-    gp::LinearGradientBrush bg(gp::RectF(0, 150, float(kW), float(kH - 150)), gp::Color(255, 0, 0, 0), gp::Color(255, 16, 18, 26), gp::LinearGradientModeVertical);
-    c.FillRectangle(&bg, gp::RectF(0, 151, float(kW), float(kH - 151)));
-    if (g.logo) {
-        const float w = 430.0f, h = w * float(g.logo->GetHeight()) / float(g.logo->GetWidth());
-        c.DrawImage(g.logo.get(), gp::RectF((kW - w) * 0.5f, 32.0f, w, h));
-    }
+void draw() {
+    const auto lit = [](Id id) { return enabled(id) && (g.hot == id || (g.show_focus && g.hot == kNone && g.focus == id)); };
+    const auto pressed = [](Id id) { return g.down == id && g.hot == id; };
     const std::vector<Hit> v = hits();
+    const auto place = [&](Id id) { return std::find_if(v.begin(), v.end(), [id](const Hit& h) { return h.id == id; })->r; };
+    const auto button = [&](Id id, const wstring& label, bool main) {
+        const Box r = place(id);
+        const bool on = enabled(id);
+        cv.fill(r, !on ? kFrame : pressed(id) ? kPress : lit(id) ? kMainHot : main ? kMain : kFrame, 3.0f);
+        cv.centered(r, r.y + (r.h - kLineH) * 0.5f, label, on ? kInk : kTitle);
+    };
+
+    // the bar: the game's name and the window's buttons
+    cv.fill({0, 0, float(kW), kBarH}, kBarBg);
+    cv.centered({0, 0, float(kW), kBarH}, 4.0f, updating ? L"Atualizar MOTHER 3" : L"Instalar MOTHER 3", kTitle);
+    for (const Id id : {kMinimize, kClose}) {
+        const Box b = place(id);
+        if (g.hot == id) cv.fill(b, id == kClose ? (pressed(id) ? kClosePress : kCloseHot) : pressed(id) ? kPress : kHot);
+        const float cx = cv.snap(b.x + b.w * 0.5f) + 0.5f, cy = cv.snap(b.y + b.h * 0.5f) + 0.5f, q = std::floor(6.0f * cv.k), t = std::max(1.0f, std::floor(cv.k));
+        cv.shape(cx - q, cy - q, cx + q, cy + q, kInk, [=](float x, float y) {
+            if (id == kMinimize) return Canvas::stroke(x, y, cx - q, cy, cx + q, cy, t, 0.5f);
+            return std::min(Canvas::stroke(x, y, cx - q, cy - q, cx + q, cy + q, t, 0.0f), Canvas::stroke(x, y, cx - q, cy + q, cx + q, cy - q, t, 0.0f));
+        });
+    }
+    cv.picture(g.logo.get(), 145.0f, 52.0f, 430.0f);
+
     if (g.page == kChoose) {
-        text(c, L"Escolha os dois arquivos para instalar o jogo.", gp::RectF(60, 160, 600, 24), 16.0f, false, kSoft, kCenter);
-        for (int i = 0; i < 2; ++i) {
+        cv.centered(kAll, 182.0f, L"Escolha os dois arquivos para instalar o jogo.", kSoft);
+        for (int i = 0; i < 3; ++i) {
+            const Box c = card(i);
             const Pick& p = i ? g.bios : g.rom;
-            const gp::RectF r = card(i);
-            fill_round(c, r, 10.0f, kCard, p.ok ? gp::Color(255, 52, 92, 62) : p.bad ? gp::Color(255, 110, 58, 54) : kLine);
-            const gp::RectF dot(r.X + 18.0f, r.Y + 18.0f, 32.0f, 32.0f);
-            gp::SolidBrush b(p.ok ? kGood : gp::Color(255, 46, 50, 60));
-            c.FillEllipse(&b, dot);
-            if (p.ok) tick(c, dot.X, dot.Y, dot.Width, gp::Color(255, 14, 30, 18), 3.0f);
-            else text(c, i ? L"2" : L"1", dot, 16.0f, true, kSoft, kCenter);
-            text(c, i ? L"BIOS do Game Boy Advance" : L"ROM japonesa do MOTHER 3", gp::RectF(r.X + 66, r.Y + 11, 390, 24), 17.0f, true, kInk);
-            wstring note = p.note;
-            if (note.empty()) note = i ? L"Arquivo gba_bios.bin, de 16 KB" : L"Arquivo .gba original, de 32 MB";
-            text(c, note, gp::RectF(r.X + 66, r.Y + 36, 402, 20), 14.0f, false, p.bad ? kBad : kSoft);
-            button(c, v[std::size_t(i)], p.ok ? L"Trocar" : L"Escolher", false);
+            const bool ok = i < 2 && p.ok, bad = i < 2 && p.bad;
+            cv.fill(c, kPanel, 4.0f);
+            cv.frame(c, kEdge, 4.0f);
+            cv.text(c.x + 14.0f, c.y + 9.0f, i == 0 ? L"ROM japonesa do MOTHER 3" : i == 1 ? L"BIOS do Game Boy Advance" : L"Pasta do jogo", kInk);
+            const wstring note = i == 2 ? g.dir : !p.note.empty() ? p.note : i ? L"Arquivo gba_bios.bin, de 16 KB" : L"Arquivo .gba original, de 32 MB";
+            cv.text(c.x + 14.0f, c.y + 33.0f, cv.shorten(note, c.w - 180.0f), bad ? kWarn : kSoft);
+            if (ok) cv.check(c.x + c.w - 156.0f, c.y + 23.0f, kInk);
+            button(i == 0 ? kPickRom : i == 1 ? kPickBios : kChangeDir, i == 2 ? L"Alterar" : ok ? L"Trocar" : L"Escolher", false);
         }
-        text(c, L"Instalar em", gp::RectF(60, 366, 84, 26), 15.0f, false, kSoft);
-        text(c, g.dir, gp::RectF(146, 366, 432, 26), 15.0f, false, kInk, kLeft, true);
-        const Hit* ch = find(v, kChangeDir);
-        text(c, L"Alterar", ch->r, 15.0f, false, g.hot == kChangeDir ? kWoodHot : kWood, kCenter);
-        const Hit* sc = find(v, kShortcut);
-        const gp::RectF box(sc->r.X, sc->r.Y + 4.0f, 18.0f, 18.0f);
-        fill_round(c, box, 4.0f, g.shortcut ? kWood : kCard, g.shortcut ? kWood : gp::Color(255, 90, 95, 108));
-        if (g.shortcut) tick(c, box.X, box.Y, box.Width, gp::Color(255, 255, 255, 255), 2.0f);
-        text(c, L"Criar atalho na área de trabalho", gp::RectF(sc->r.X + 28, sc->r.Y, 240, 26), 15.0f, false, kInk);
-        for (const Hit* h : {ch, sc})
-            if (g.show_focus && g.focus == h->id) {
-                gp::Pen pen(gp::Color(255, 230, 230, 235), 1.5f);
-                gp::GraphicsPath p;
-                gp::RectF q = h->r;
-                q.Inflate(3.0f, 1.0f);
-                round_path(&p, q, 6.0f);
-                c.DrawPath(&pen, &p);
-            }
-        button(c, *find(v, kInstall), L"Instalar", true);
-        text(c, L"Tradução para o português: equipe EarthBound Brasil", gp::RectF(60, 504, 600, 20), 13.0f, false, gp::Color(255, 112, 116, 128), kCenter);
+        const Box sc = place(kShortcut), box{sc.x, sc.y, kLineH, kLineH};
+        cv.fill(box, pressed(kShortcut) ? kPress : lit(kShortcut) ? kMainHot : kFrame, 3.0f);
+        if (g.shortcut) cv.check(box.x + 3.5f, box.y + 3.5f, lit(kShortcut) ? kInk : kCheckInk, 15.0f);
+        cv.text(sc.x + 32.0f, sc.y, L"Criar atalho na área de trabalho", kInk);
+        button(kInstall, L"Instalar", true);
+        cv.centered(kAll, 528.0f, L"Tradução para o português: equipe EarthBound Brasil", kTitle);
     } else if (g.page == kWorking) {
         const float f = float(g.permille) / 1000.0f;
-        text(c, L"Instalando o MOTHER 3", gp::RectF(60, 236, 600, 32), 22.0f, true, kInk, kCenter);
-        const gp::RectF bar(110.0f, 296.0f, 500.0f, 14.0f);
-        fill_round(c, bar, 7.0f, gp::Color(255, 38, 41, 50));
-        if (f > 0.03f) fill_round(c, gp::RectF(bar.X, bar.Y, bar.Width * f, bar.Height), 7.0f, kWood);
-        text(c, g.step.load(), gp::RectF(110, 322, 400, 24), 15.0f, false, kSoft);
-        wchar_t pc[16];
-        std::swprintf(pc, 16, L"%d%%", int(f * 100.0f));
-        gp::RectF r(560.0f, 322.0f, 50.0f, 24.0f);
-        text(c, pc, r, 15.0f, false, kInk, kCenter);
+        cv.centered(kAll, 250.0f, updating ? L"Atualizando o MOTHER 3" : L"Instalando o MOTHER 3", kInk, 2.0f);
+        const Box bar{110.0f, 306.0f, 500.0f, 22.0f};
+        cv.fill(bar, kFrame, 3.0f);
+        if (f > 0.0f) cv.fill({bar.x, bar.y, std::max(6.0f, bar.w * f), bar.h}, kMainHot, 3.0f);
+        cv.text(bar.x, 336.0f, g.step.load(), kSoft);
+        const wstring pc = std::to_wstring(int(f * 100.0f)) + L"%";
+        cv.text(bar.x + bar.w - cv.width(pc), 336.0f, pc, kInk);
     } else if (g.page == kDone) {
-        gp::SolidBrush b(kGood);
-        c.FillEllipse(&b, gp::RectF(330, 190, 60, 60));
-        tick(c, 330, 190, 60, gp::Color(255, 14, 30, 18), 5.0f);
-        text(c, L"MOTHER 3 instalado", gp::RectF(60, 268, 600, 34), 24.0f, true, kInk, kCenter);
-        text(c, g.dir, gp::RectF(80, 308, 560, 24), 15.0f, false, kSoft, kCenter, true);
-        text(c, L"Seus jogos salvos ficam nessa mesma pasta.", gp::RectF(60, 334, 600, 24), 15.0f, false, kSoft, kCenter);
-        button(c, v[0], L"Jogar", true);
-        button(c, v[1], L"Abrir a pasta", false);
+        cv.check(335.0f, 206.0f, kInk, 50.0f);
+        cv.centered(kAll, 276.0f, L"MOTHER 3 instalado", kInk, 2.0f);
+        cv.centered(kAll, 318.0f, cv.shorten(g.dir, 560.0f), kSoft);
+        cv.centered(kAll, 344.0f, L"Seus jogos salvos ficam nessa mesma pasta.", kSoft);
+        button(kPlay, L"Jogar", true);
+        button(kOpenDir, L"Abrir a pasta", false);
     } else {
-        text(c, L"Não foi possível instalar", gp::RectF(60, 220, 600, 34), 22.0f, true, kInk, kCenter);
-        text(c, g.error, gp::RectF(100, 272, 520, 110), 16.0f, false, kSoft, kCenter, false, true);
-        button(c, v[0], L"Voltar", true);
+        cv.centered(kAll, 236.0f, updating ? L"Não foi possível atualizar" : L"Não foi possível instalar", kInk, 2.0f);
+        float y = 284.0f;
+        for (const wstring& l : cv.wrap(g.error, 520.0f)) {
+            cv.centered(kAll, y, l, kWarn);
+            y += kLineH + 4.0f;
+        }
+        if (updating) {
+            button(kInstall, L"Tentar de novo", true);
+            button(kPlay, L"Abrir o jogo", false);
+        } else {
+            button(kBack, L"Voltar", true);
+        }
     }
+    cv.frame({0, 0, float(kW), float(kH)}, Rgb{.24f, .24f, .28f, 1});
 }
 
 void repaint() { InvalidateRect(g.wnd, nullptr, FALSE); }
@@ -842,13 +968,15 @@ void act(Id id) {
         case kShortcut: g.shortcut = !g.shortcut; break;
         case kInstall: start_install(); break;
         case kPlay: {
-            const wstring exe = g.dir + L"\\" + kExe;
+            const wstring exe = g.dir + L"\\" + g.job.exe;
             ShellExecuteW(g.wnd, L"open", exe.c_str(), nullptr, g.dir.c_str(), SW_SHOWNORMAL);
             DestroyWindow(g.wnd);
             return;
         }
         case kOpenDir: ShellExecuteW(g.wnd, L"open", g.dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         case kBack: g.page = kChoose; break;
+        case kMinimize: ShowWindow(g.wnd, SW_MINIMIZE); break;
+        case kClose: PostMessageW(g.wnd, WM_CLOSE, 0, 0); return;
         default: break;
     }
     repaint();
@@ -857,14 +985,19 @@ void act(Id id) {
 Id at(LPARAM lp) {
     const float x = float(GET_X_LPARAM(lp)) / g.k, y = float(GET_Y_LPARAM(lp)) / g.k;
     for (const Hit& h : hits())
-        if (h.r.Contains(x, y)) return h.id;
+        if (h.r.has(x, y)) return h.id;
     return kNone;
+}
+
+bool shown(Id id) {
+    const std::vector<Hit> v = hits();
+    return std::any_of(v.begin(), v.end(), [id](const Hit& h) { return h.id == id; });
 }
 
 void move_focus(int step) {
     std::vector<Id> v;
     for (const Hit& h : hits())
-        if (enabled(h.id)) v.push_back(h.id);
+        if (enabled(h.id) && h.id < kMinimize) v.push_back(h.id);
     if (v.empty()) return;
     const auto it = std::find(v.begin(), v.end(), g.focus);
     const int n = int(v.size()), i = it == v.end() ? (step > 0 ? 0 : n - 1) : int(it - v.begin()) + step;
@@ -901,13 +1034,18 @@ void paint(HDC to) {
     RECT r;
     GetClientRect(g.wnd, &r);
     if (r.right < 1 || r.bottom < 1) return;
-    gp::Bitmap bmp(r.right, r.bottom, PixelFormat32bppPARGB);
-    {
-        gp::Graphics c(&bmp);
-        draw(c);
-    }
-    gp::Graphics out(to);
-    out.DrawImage(&bmp, 0, 0, r.right, r.bottom);
+    cv.w = r.right;
+    cv.h = r.bottom;
+    cv.k = g.k;
+    cv.px.assign(std::size_t(r.right) * std::size_t(r.bottom), 0);
+    draw();
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = r.right;
+    bi.bmiHeader.biHeight = -r.bottom;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(to, 0, 0, DWORD(r.right), DWORD(r.bottom), 0, 0, 0, UINT(r.bottom), cv.px.data(), &bi, DIB_RGB_COLORS);
 }
 
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
@@ -932,12 +1070,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSELEAVE: g.hot = kNone; repaint(); return 0;
-        case WM_SETCURSOR:
-            if (LOWORD(lp) == HTCLIENT) {
-                SetCursor(LoadCursorW(nullptr, g.hot != kNone && enabled(g.hot) ? IDC_HAND : IDC_ARROW));
-                return TRUE;
-            }
-            break;
+        case WM_NCHITTEST: {   // the bar moves the window
+            POINT q{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(w, &q);
+            return float(q.y) < kBarH * g.k && at(MAKELPARAM(q.x, q.y)) == kNone ? HTCAPTION : HTCLIENT;
+        }
         case WM_LBUTTONDOWN:
             g.hot = g.down = at(lp);
             g.focus = g.down;
@@ -958,8 +1095,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             else if (wp == VK_DOWN || wp == VK_RIGHT) move_focus(1);
             else if (wp == VK_UP || wp == VK_LEFT) move_focus(-1);
             else if ((wp == VK_RETURN || wp == VK_SPACE) && !(lp & (1 << 30))) {
-                if (g.focus != kNone && find(hits(), g.focus)) act(g.focus);
-                else if (wp == VK_RETURN) act(g.page == kChoose ? kInstall : g.page == kDone ? kPlay : g.page == kFailed ? kBack : kNone);
+                if (g.focus != kNone && shown(g.focus)) act(g.focus);
+                else if (wp == VK_RETURN) act(g.page == kChoose || (g.page == kFailed && updating) ? kInstall : g.page == kDone ? kPlay : g.page == kFailed ? kBack : kNone);
             } else if (wp == VK_ESCAPE) SendMessageW(w, WM_CLOSE, 0, 0);
             return 0;
         case WM_DROPFILES: {   // files dropped on the window: each goes to its own field
@@ -982,6 +1119,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             g.page = wp == 0 ? kDone : wp == 1 ? kFailed : kChoose;
             g.focus = g.hot = kNone;
             if (g.close_after) DestroyWindow(w);
+            else if (updating && g.page == kDone) act(kPlay);   // the game comes back by itself
             else repaint();
             return 0;
         case WM_CLOSE:
@@ -998,6 +1136,22 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
+// The ROM or the BIOS of the installation in g.dir: where the installer puts
+// it, or where the file the game reads its place from says.
+wstring installed(const wchar_t* cfg, const wchar_t* path) {
+    const wstring p = g.dir + L"\\" + path;
+    if (exists(p)) return p;
+    Bytes d;
+    if (!read_file(g.dir + L"\\" + cfg, &d, 1u << 16)) return p;
+    std::string s(d.begin(), d.end());
+    s = s.substr(0, s.find_first_of("\r\n"));
+    wstring w(s.size() + 1, L'\0');
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), &w[0], int(w.size()));
+    if (!n) n = MultiByteToWideChar(CP_ACP, 0, s.data(), int(s.size()), &w[0], int(w.size()));
+    w.resize(std::size_t(std::max(0, n)));
+    return exists(w) ? w : p;
+}
+
 struct Blob { const void* p = nullptr; DWORD n = 0; };
 Blob resource(int id) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
@@ -1009,14 +1163,16 @@ int run_window(HINSTANCE inst) {
     ULONG_PTR token = 0;
     gp::GdiplusStartupInput in;
     if (gp::GdiplusStartup(&token, &in, nullptr) != gp::Ok) return 1;
-    const Blob l = resource(IDR_LOGO);
-    IStream* st = l.p ? SHCreateMemStream(static_cast<const BYTE*>(l.p), l.n) : nullptr;
-    if (st) {
+    const Blob l = resource(IDR_LOGO), f = resource(IDR_FONT);
+    g.font = static_cast<const Glyph*>(f.p);
+    g.glyphs = f.n / sizeof(Glyph);
+    if (IStream* st = l.p ? SHCreateMemStream(static_cast<const BYTE*>(l.p), l.n) : nullptr) {
         g.logo.reset(gp::Image::FromStream(st));
         st->Release();
     }
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
+    wc.style = CS_DROPSHADOW;
     wc.lpfnWndProc = proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -1024,9 +1180,10 @@ int run_window(HINSTANCE inst) {
     wc.hIconSm = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     wc.lpszClassName = L"Mother3Instalador";
     RegisterClassExW(&wc);
-    HWND w = CreateWindowExW(0, wc.lpszClassName, L"Instalar MOTHER 3", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, kW, kH, nullptr, nullptr, inst, nullptr);
+    HWND w = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Instalar MOTHER 3", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                             0, 0, kW, kH, nullptr, nullptr, inst, nullptr);
     if (!w) return 1;
+    if (updating) SetWindowTextW(w, L"Atualizar MOTHER 3");
     g.wnd = w;
     using DpiFn = UINT(WINAPI*)(HWND);
     const auto dpi_of = reinterpret_cast<DpiFn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")));
@@ -1040,6 +1197,7 @@ int run_window(HINSTANCE inst) {
     DragAcceptFiles(w, TRUE);
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
+    if (updating) start_install();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
@@ -1071,13 +1229,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (s == L"--shortcut-dir") g.job.shortcut_dir = trim_slash(value());
         else if (s == L"--dpi") g.dpi = UINT(std::max(0, _wtoi(value().c_str())));
         else if (s == L"--quiet") quiet = true;
+        else if (s == L"--update") updating = true;
+        else if (s == L"--wait") g.job.game = OpenProcess(SYNCHRONIZE, FALSE, DWORD(_wtoi(value().c_str())));   // (null: already closed)
+        else if (s == L"--exe") {
+            const wstring exe = value();
+            g.job.exe = leaf(exe);
+            g.dir = trim_slash(parent(exe));
+        }
     }
     LocalFree(a);
     if (g.dir.empty()) g.dir = default_dir();
     wchar_t full[4096];
     if (GetFullPathNameW(g.dir.c_str(), 4096, full, nullptr)) g.dir = trim_slash(full);
+    if (updating) {
+        g.shortcut = false;
+        if (rom.empty()) rom = installed(L"rom.cfg", kRomPath);
+        if (bios.empty()) bios = installed(L"bios.cfg", kBiosPath);
+    }
     if (!rom.empty()) check(&g.rom, true, rom);
     if (!bios.empty()) check(&g.bios, false, bios);
+    if (updating && !(g.rom.ok && g.bios.ok)) updating = false;   // asks for them
     if (!quiet) return run_window(inst);
     wstring msg;
     if (!g.rom.ok) msg = L"ROM: " + (g.rom.note.empty() ? L"não informada" : g.rom.note);

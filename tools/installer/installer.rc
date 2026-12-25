@@ -7,10 +7,11 @@ IDI_APP ICON "icon.ico"
 1 RT_MANIFEST "installer.manifest"
 IDR_PAYLOAD RCDATA "payload.xz"
 IDR_LOGO RCDATA "logo.png"
+IDR_FONT RCDATA "font.bin"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION @VERSION_COMMAS@,0
+PRODUCTVERSION @VERSION_COMMAS@,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -20,8 +21,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Instalador do MOTHER 3\0"
       VALUE "ProductName", "MOTHER 3\0"
-      VALUE "FileVersion", "1.0\0"
-      VALUE "ProductVersion", "1.0\0"
+      VALUE "FileVersion", "@VERSION@\0"
+      VALUE "ProductVersion", "@VERSION@\0"
     END
   END
   BLOCK "VarFileInfo"

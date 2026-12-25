@@ -78,6 +78,10 @@ struct MenuBarHooks {
     void (*game_windows_draw)() = nullptr;
     bool (*game_windows_open)() = nullptr;
     const char* (*game_status)() = nullptr;
+    void (*game_help_draw)() = nullptr;      // extra items in the Ajuda menu
+    bool (*game_windows_back)() = nullptr;   // B, the menu key: close a game window
+    bool (*game_quit_requested)() = nullptr;
+    const char* about_line = nullptr;        // Ajuda > Sobre
     // RunOptions::button_code: Ajuda > Sobre shows it under this label.
     const std::uint8_t* button_code = nullptr;
     std::size_t button_code_length = 0;

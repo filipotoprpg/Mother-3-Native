@@ -2752,6 +2752,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             hooks.game_windows_draw = opts.ui_game_windows_draw;
             hooks.game_windows_open = opts.ui_game_windows_open;
             hooks.game_status = opts.ui_game_status;
+            hooks.game_help_draw = opts.ui_game_help_draw;
+            hooks.game_windows_back = opts.ui_game_windows_back;
+            hooks.game_quit_requested = opts.ui_game_quit_requested;
+            hooks.about_line = opts.ui_about_line;
             hooks.button_code = opts.button_code;
             hooks.button_code_length = opts.button_code_length;
             hooks.button_code_label = opts.button_code_label;

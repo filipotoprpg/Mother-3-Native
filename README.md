@@ -16,6 +16,10 @@ O mesmo momento nos três níveis do menu. O jogo mostra mais cenário, sem esti
 
 Todas as cutscenes do jogo foram ajustadas manualmente para não quebrar em widescreen com o zoom Recomendado.
 
+No original, os personagens param assim que saem da tela de 240×160. Com a imagem ampliada, eles ficariam parados à vista de todos, como o javali e o alce nesta cena do começo do capítulo 1. No port, eles correm até a borda.
+
+![A mesma cena só com a tela ampliada e no Mother 3 Native](docs/media/cutscene.gif)
+
 ## Câmera
 
 O analógico direito espia os arredores. Ao soltar, a câmera volta para o personagem.
@@ -38,6 +42,12 @@ O analógico direito espia os arredores. Ao soltar, a câmera volta para o perso
 
 O menu Depuração começa escondido. O código que o libera está em **Ajuda > Sobre**.
 
+## Discord
+
+O seu perfil mostra o capítulo, o lugar ou a batalha em que você está e há quanto tempo está jogando (Rich Presence). Dá para desligar em **Melhorias**.
+
+![Como o jogo aparece no perfil do Discord, explorando e em batalha](docs/media/discord.png)
+
 ## O que muda em relação ao original
 
 | | Game Boy Advance | Mother 3 Native |
@@ -56,6 +66,8 @@ O menu Depuração começa escondido. O código que o libera está em **Ajuda > 
 1. Baixe o instalador em [Releases](../../releases).
 2. Indique a **ROM japonesa** de MOTHER 3 e a **BIOS do GBA**.
 3. Clique em **Instalar**. A tradução em português é aplicada automaticamente.
+
+Para atualizar depois, use **Ajuda > Verificar atualizações** no menu do jogo. Os saves e as configurações continuam os mesmos.
 
 A ROM e a BIOS **não estão incluídas** e não são fornecidas aqui: use cópias suas. O instalador confere as duas antes de começar.
 

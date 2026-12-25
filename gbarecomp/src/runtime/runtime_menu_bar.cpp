@@ -465,6 +465,7 @@ void RuntimeMenuBar::draw() {
         show_about_ = false;
         reset_confirm_request_ = false;
         if (reset_confirm_open_) reset_confirm_cancel_ = true;
+        if (hooks_.game_windows_back) hooks_.game_windows_back();
     }
     // Controller B (ImGui's nav "cancel") backs out one level: a submenu
     // first (ImGui), then an open window, then the bar itself. A popup
@@ -481,6 +482,7 @@ void RuntimeMenuBar::draw() {
         } else if (show_shortcuts_ || show_about_) {
             show_shortcuts_ = false;
             show_about_ = false;
+        } else if (hooks_.game_windows_back && hooks_.game_windows_back()) {
         } else if (win_->menu_bar_visible()) {
             win_->set_menu_bar_visible(false);
             std::fprintf(stderr, "[menu-bar] hidden (controller B)\n");
@@ -494,6 +496,7 @@ void RuntimeMenuBar::draw() {
     // scroll its list (the user); the D-pad still navigates.
     win_->set_overlay_stick_scroll(!controls_.is_open());
     if (hooks_.game_windows_draw) hooks_.game_windows_draw();
+    if (hooks_.game_quit_requested && hooks_.game_quit_requested() && hooks_.request_quit) hooks_.request_quit();
     draw_reset_confirm();
     draw_pause_banner();
     draw_fps();
@@ -982,6 +985,7 @@ void RuntimeMenuBar::draw_menus() {
     // ---- Ajuda ------------------------------------------------------------
     if (top_menu("Ajuda")) {
         if (ImGui::MenuItem("Atalhos e controles")) show_shortcuts_ = true;
+        if (hooks_.game_help_draw) hooks_.game_help_draw();
         if (ImGui::MenuItem("Sobre")) show_about_ = true;
         end_menu();
     }
@@ -1217,6 +1221,7 @@ void RuntimeMenuBar::draw_help_windows() {
             ImGui::Separator();
             ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 26.0f, display.x - 40.0f * s));
             ImGui::TextUnformatted("Versão para PC do jogo original de Game Boy Advance.");
+            if (hooks_.about_line && *hooks_.about_line) ImGui::TextUnformatted(hooks_.about_line);
             if (hooks_.button_code_label && *hooks_.button_code_label && hooks_.button_code_length) {
                 ImGui::Spacing();
                 ImGui::TextUnformatted(hooks_.button_code_label);

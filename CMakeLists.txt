@@ -42,6 +42,13 @@ endif()
 
 add_subdirectory("${GBARECOMP_ROOT}" gbarecomp_build EXCLUDE_FROM_ALL)
 
+# The port's version (1.2.3): the executable's properties, Ajuda > Sobre, what
+# "Verificar atualizações" compares with the latest release (tag v1.2.3), and
+# the installer (tools/installer/build.ps1).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MOTHER3_VERSION LIMIT_COUNT 1)
+string(REPLACE "." "," MOTHER3_VERSION_COMMAS "${MOTHER3_VERSION}")
+
 # A configure without CMAKE_BUILD_TYPE (the tools/build.ps1 default) compiles
 # the engine at -O0. The expanded-view compositor then costs ~10.5 ms per
 # 569x160 frame vs ~2.9 ms at -O1 (mother3_ws_render bench), i.e. widescreen
@@ -176,6 +183,8 @@ function(add_gba_variant TARGET NAME PORT WIN_TITLE GAME_NAME ROM_SHA1 ROM_CRC32
         src/mother3_test_anim_hook.cpp
         # "Depuração" menu in the in-game bar (round 18; a test aid).
         src/mother3_debug_menu.cpp
+        # Ajuda > Verificar atualizações (GitHub releases).
+        src/mother3_update.cpp
         # The installed "Mother 3" font in the menu bar, accents from the ROM (round 36).
         src/mother3_ui_font.cpp
         # Separate music / sound-effect volumes (round 18; TrkVolPitSet seam).
@@ -211,10 +220,10 @@ function(add_gba_variant TARGET NAME PORT WIN_TITLE GAME_NAME ROM_SHA1 ROM_CRC32
         set(VARIANT_RC "${CMAKE_CURRENT_BINARY_DIR}/${NAME}_icon.rc")
         set(VARIANT_RC_TEXT "LANGUAGE 0x09, 0x01\n1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/win32/app.manifest\"\n")
         # The name Windows shows (Task Manager, volume mixer, file properties).
-        string(APPEND VARIANT_RC_TEXT "1 VERSIONINFO FILEVERSION 1,0,0,0 PRODUCTVERSION 1,0,0,0 FILEOS 0x40004 FILETYPE 1\n"
+        string(APPEND VARIANT_RC_TEXT "1 VERSIONINFO FILEVERSION ${MOTHER3_VERSION_COMMAS},0 PRODUCTVERSION ${MOTHER3_VERSION_COMMAS},0 FILEOS 0x40004 FILETYPE 1\n"
             "BEGIN\nBLOCK \"StringFileInfo\"\nBEGIN\nBLOCK \"040904B0\"\nBEGIN\n"
             "VALUE \"FileDescription\", \"${WIN_TITLE}\\0\"\nVALUE \"ProductName\", \"${WIN_TITLE}\\0\"\n"
-            "VALUE \"FileVersion\", \"1.0\\0\"\nVALUE \"ProductVersion\", \"1.0\\0\"\nEND\nEND\n"
+            "VALUE \"FileVersion\", \"${MOTHER3_VERSION}\\0\"\nVALUE \"ProductVersion\", \"${MOTHER3_VERSION}\\0\"\nEND\nEND\n"
             "BLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x409, 1200\nEND\nEND\n")
         if(EXISTS "${VARIANT_ICON}")
             string(PREPEND VARIANT_RC_TEXT "1 ICON \"${VARIANT_ICON}\"\n")
@@ -274,6 +283,11 @@ function(add_gba_variant TARGET NAME PORT WIN_TITLE GAME_NAME ROM_SHA1 ROM_CRC32
         gbarecomp_gba
         gbarecomp_armv4t
         "-Wl,--end-group")
+    if(WIN32)
+        target_link_libraries(${TARGET} PRIVATE winhttp bcrypt)   # src/mother3_update.cpp
+    endif()
+    set_source_files_properties(src/mother3_update.cpp PROPERTIES
+        COMPILE_DEFINITIONS "MOTHER3_VERSION=\"${MOTHER3_VERSION}\"")
 
     target_compile_definitions(${TARGET} PRIVATE
         GBARECOMP_DEFAULT_DEBUG_PORT=${PORT}

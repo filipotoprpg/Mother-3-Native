@@ -255,6 +255,14 @@ struct RunOptions {
     void (*ui_game_windows_draw)() = nullptr;
     bool (*ui_game_windows_open)() = nullptr;
     const char* (*ui_game_status)() = nullptr;
+    // ui_game_help_draw: the game's own items in the Ajuda menu. The controller's
+    // B and the menu key ask ui_game_windows_back to close a game window (true:
+    // it did). Once ui_game_quit_requested answers true the program ends, as
+    // with Jogo > Sair. ui_about_line: one more line in Ajuda > Sobre.
+    void (*ui_game_help_draw)() = nullptr;
+    bool (*ui_game_windows_back)() = nullptr;
+    bool (*ui_game_quit_requested)() = nullptr;
+    const char* ui_about_line = nullptr;
 
     // Optional pixel font for the in-game menu bar (GBARECOMP_RUNTIME_UI
     // builds), made of the game's own glyphs: ui_font_pixel_em font pixels per
