@@ -1,0 +1,2 @@
+# GCC profile counts (see pgo/README.md)
+pgo/*.gcda binary

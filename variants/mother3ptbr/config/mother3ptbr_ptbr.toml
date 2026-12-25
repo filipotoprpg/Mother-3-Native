@@ -1,0 +1,15 @@
+# mother3ptbr_ptbr.toml — region overrides for MOTHER 3 (PT-BR fan translation).
+#
+# Layered on top of ../game.toml, matched as
+# config/<short_name>_<region>.toml = config/mother3ptbr_ptbr.toml
+#
+# SHA-1 is the PT-BR-patched ROM (EarthBound Brasil v1.0 UPS on the JP ROM),
+# the same hash CMake builds in.
+
+[rom]
+sha1 = "330C62DEAF9D285CE316E13A65FEB784CEC9030F"
+
+[save]
+type = "flash512"   # 64 KB; matches ../game.toml.
+
+[quirks]
