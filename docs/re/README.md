@@ -1,6 +1,6 @@
 # Reverse-engineering notes
 
-One file per topic. Agents (`.claude/agents/`) read these before starting and update
+One file per topic. Agents (`agents/`) read these before starting and update
 them after. Each note records addresses (and whether JP == EN), what the code does,
 the evidence, and open questions. Unverified claims are marked as hypotheses.
 

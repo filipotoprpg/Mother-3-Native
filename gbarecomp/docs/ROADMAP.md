@@ -34,7 +34,7 @@ sacred"). The current ordering reflects that:
 
 - [x] Both repos exist at `F:\Projects\gbarecomp\{gbarecomp,MinishCapRecomp}`.
 - [x] CMake projects for both.
-- [x] Project rule docs: `CLAUDE.md`, `PRINCIPLES.md`, `DEBUG.md`,
+- [x] Project rule docs: `PROJECT_RULES.md`, `PRINCIPLES.md`, `DEBUG.md`,
       `TCP.md`.
 - [x] Architecture / reference / debugging / roadmap docs.
 - [x] No-stubs / no-HLE policy written down.

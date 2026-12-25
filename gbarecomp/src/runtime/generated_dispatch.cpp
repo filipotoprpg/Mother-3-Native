@@ -11,7 +11,7 @@ void on_dispatch_miss(uint32_t addr, bool thumb) {
                  "[gbarecomp:dispatch] MISS @ 0x%08x (%s)\n",
                  addr, thumb ? "thumb" : "arm");
     // Real path writes to dispatch_misses.log next to the executable.
-    // See CLAUDE.md "DISPATCH MISS RULE".
+    // See PROJECT_RULES.md "DISPATCH MISS RULE".
 }
 
 }  // namespace gbarecomp

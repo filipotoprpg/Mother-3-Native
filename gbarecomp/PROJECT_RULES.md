@@ -1,4 +1,4 @@
-# CLAUDE.md — Project Rules
+# PROJECT_RULES.md — Project Rules
 
 ---
 

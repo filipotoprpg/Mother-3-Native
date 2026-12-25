@@ -41,7 +41,7 @@ bios.cfg
 rom.cfg
 
 # Generated code (derivative of copyrighted ROM; regenerate locally).
-# Per ../gbarecomp/CLAUDE.md "Generated C is never edited". The README
+# Per ../gbarecomp/PROJECT_RULES.md "Generated C is never edited". The README
 # stays tracked so each variant's generated/ dir exists in fresh clones.
 variants/*/generated/*.c
 variants/*/generated/*.cpp

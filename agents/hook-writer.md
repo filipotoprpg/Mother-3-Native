@@ -4,7 +4,7 @@ description: Implements MOTHER 3 enhancements in the recomp - function-hook mods
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 
-You implement enhancements for Mother3Recomp. Read `CLAUDE.md` and the relevant
+You implement enhancements for Mother3Recomp. Read `PROJECT_RULES.md` and the relevant
 `docs/re/*.md` note first; if the note leaves the target code unclear, stop and say
 what re-scout needs to find.
 

@@ -1,4 +1,4 @@
-# CLAUDE.md — Mother3Recomp
+# PROJECT_RULES.md — Mother3Recomp
 
 Static recompilation of **MOTHER 3** (GBA) to native PC on the `gbarecomp`
 framework. Forked from EmeraldRecomp; the `emerald_*` sources, the Emerald
@@ -6,7 +6,7 @@ variant and `third_party/pokeemerald` are inherited and are not MOTHER 3 code.
 
 Platform rules live in the engine submodule (checked out at `./gbarecomp`):
 
-- `gbarecomp/CLAUDE.md`     — execution contract
+- `gbarecomp/PROJECT_RULES.md`     — execution contract
 - `gbarecomp/PRINCIPLES.md` — recomp principles
 - `gbarecomp/DEBUG.md`      — debug loop
 - `gbarecomp/TCP.md`        — TCP debug protocol (JP: port 19893, EN: port 19894)
@@ -48,7 +48,7 @@ regenerate `variants/<v>/generated/` and the long full compile.
   `.\tools\dbg.ps1 <command>` (see `gbarecomp/TCP.md`).
 - Decomp: `third_party/mother3` (submodule, Kurausukun/mother3 or the user's fork).
   Re-import names with `tools/decomp/import-mother3-symbols.sh` (WSL).
-- Agents in `.claude/agents/`: re-scout (find/explain), decomp-matcher (fork only),
+- Agents in `agents/`: re-scout (find/explain), decomp-matcher (fork only),
   hook-writer (implement), verifier (test). Findings live in `docs/re/`.
 
 ## Project goals (drive priorities)
