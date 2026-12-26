@@ -1,107 +1,107 @@
 # Mother 3 Native
 
-**MOTHER 3 rodando nativo no Windows, em português, inglês ou japonês e em widescreen de verdade.**
+**MOTHER 3 running natively on Windows, in English, Portuguese or Japanese, and in true widescreen.**
 
-Não é emulador: o código do jogo foi convertido em um programa de PC. A imagem original de 240×160 continua igual, e o mundo, as batalhas e os menus foram estendidos até as bordas da sua tela.
+This is not an emulator: the game's code was converted into a PC program. The original 240×160 picture stays the same, while the world, the battles and the menus were extended to the edges of your screen.
 
-![O jogo no Game Boy Advance e no Mother 3 Native, lado a lado](docs/media/comparacao.gif)
+![The game on the Game Boy Advance and in Mother 3 Native, side by side](docs/media/comparison.gif)
 
-## Idiomas
+## Languages
 
-O menu **Language** troca o jogo inteiro e o menu do port: textos, letreiros e telas de abertura. Os saves funcionam nos três idiomas.
+The **Language** menu switches the whole game and the port's menu: text, signs and opening screens. Your saves work in all three languages.
 
-![O jogo e o menu em português, inglês e japonês](docs/media/idiomas.gif)
+![The game and the menu in English, Portuguese and Japanese](docs/media/languages.gif)
 
 ## Zoom
 
-O mesmo momento nos três níveis do menu. O jogo mostra mais cenário, sem esticar nada.
+The same moment at the menu's three levels. The game shows more of the scenery without stretching anything.
 
-![Os três níveis de zoom: Original, Recomendado e Distante](docs/media/zoom.png)
+![The three zoom levels: Original, Recommended and Far](docs/media/zoom.png)
 
 ## Cutscenes
 
-Todas as cutscenes do jogo foram ajustadas manualmente para não quebrar em widescreen com o zoom Recomendado.
+Every cutscene in the game was adjusted by hand so it does not break in widescreen at the Recommended zoom.
 
-No original, os personagens param assim que saem da tela de 240×160. Com a imagem ampliada, eles ficariam parados à vista de todos, como o javali e o alce nesta cena do começo do capítulo 1. No port, eles correm até a borda.
+In the original, characters stop as soon as they leave the 240×160 screen. With a wider picture, they would stand still in plain sight, like the boar and the moose in this scene from the beginning of chapter 1. In the port, they run all the way to the edge.
 
-![A mesma cena só com a tela ampliada e no Mother 3 Native](docs/media/cutscene.gif)
+![The same scene with only a wider picture and in Mother 3 Native](docs/media/cutscene.gif)
 
-## Câmera
+## Camera
 
-O analógico direito espia os arredores. Ao soltar, a câmera volta para o personagem.
+The right stick looks around. Let go, and the camera returns to the character.
 
-![A câmera acompanhando o analógico direito](docs/media/camera.gif)
+![The camera following the right stick](docs/media/camera.gif)
 
-## Telas refeitas em widescreen
+## Screens rebuilt for widescreen
 
-| Batalhas e magias | Diário de Batalhas |
+| Battles and PSI | Battle Memory |
 |:---:|:---:|
-| ![Batalha em widescreen](docs/media/batalha.gif) | ![Diário de Batalhas em widescreen](docs/media/diario.gif) |
-| **Loja** | **Mapa rápido** |
-| ![Loja em widescreen](docs/media/loja.png) | ![Mapa rápido sobre o jogo](docs/media/mapa.png) |
+| ![Lucas using PK Love in a widescreen battle](docs/media/battle.gif) | ![Battle Memory in widescreen](docs/media/battle-memory.gif) |
+| **Shop** | **Quick map** |
+| ![The shop in widescreen](docs/media/shop.png) | ![The quick map over the game](docs/media/quick-map.png) |
 
-## Menu do port
+## The port's menu
 
-| Melhorias | Depuração |
+| Enhancements | Debug |
 |:---:|:---:|
-| ![Menu Melhorias](docs/media/melhorias.png) | ![Menu Depuração](docs/media/depuracao.png) |
+| ![The Enhancements menu](docs/media/enhancements.png) | ![The Debug menu](docs/media/debug.png) |
 
-O menu Depuração começa escondido. O código que o libera está em **Ajuda > Sobre**.
+The Debug menu starts hidden. The code that unlocks it is in **Help > About**.
 
 ## Discord
 
-O seu perfil mostra o capítulo, o lugar ou a batalha em que você está e há quanto tempo está jogando (Rich Presence). Dá para desligar em **Melhorias**.
+Your profile shows the chapter, the place or battle you are in and how long you have been playing (Rich Presence). You can turn it off in **Enhancements**.
 
-![Como o jogo aparece no perfil do Discord, explorando e em batalha](docs/media/discord.png)
+![How the game appears on a Discord profile, exploring and in battle](docs/media/discord.png)
 
-## O que muda em relação ao original
+## What changes from the original
 
 | | Game Boy Advance | Mother 3 Native |
 |---|---|---|
-| **Imagem** | 240×160 | 3:2, 16:9, 21:9, 32:9 ou ajustada à janela, com três níveis de zoom |
-| **Idioma** | Um por cartucho | Português, inglês e japonês no menu, com os mesmos saves |
-| **Abertura** | Resolução original | Telas em HD |
-| **Saves** | 2 espaços | 99 espaços, um deles com salvamento automático |
-| **Mapa** | Tela separada | Também aparece sobre o jogo ao segurar R |
-| **Música** | Recomeça ao passar para a área vizinha | Continua do mesmo ponto, com volumes separados de música e efeitos |
-| **Diário de Batalhas** | Só os lados do inimigo que você já viu | Opção de liberar frente e costas |
-| **Desafios** | Modo difícil atrás de um nome secreto | Modo difícil e Jogatina nível 1 direto no menu |
-| **Controles** | Fixos | Teclado e controle configuráveis |
+| **Picture** | 240×160 | 3:2, 16:9, 21:9, 32:9 or fitted to the window, with three zoom levels |
+| **Language** | One per cartridge | English, Portuguese and Japanese in the menu, sharing the same saves |
+| **Opening** | Original resolution | HD screens |
+| **Saves** | 2 slots | 99 slots, one of them with autosave |
+| **Map** | A separate screen | Also shows over the game while you hold R |
+| **Music** | Starts over when you enter the next area | Carries on from the same point, with separate music and sound effect volumes |
+| **Battle Memory** | Only the sides of an enemy you have already seen | Option to unlock both front and back |
+| **Challenges** | Hard mode behind a secret name | Hard mode and Level 1 run right in the menu |
+| **Controls** | Fixed | Configurable keyboard and controller |
 
-## Instalar
+## Install
 
-1. Baixe o instalador em [Releases](../../releases).
-2. Indique a **ROM japonesa** de MOTHER 3 e a **BIOS do GBA**.
-3. Clique em **Instalar**. As traduções são aplicadas automaticamente e o jogo já vem nos três idiomas.
+1. Download the installer from [Releases](../../releases).
+2. Point it to the **Japanese ROM** of MOTHER 3 and the **GBA BIOS**.
+3. Click **Install**. The translations are applied automatically, and the game comes with all three languages.
 
-Para atualizar depois, use **Ajuda > Verificar atualizações** no menu do jogo. Os saves e as configurações continuam os mesmos.
+To update later, use **Help > Check for updates** in the game's menu. Your saves and settings stay the same.
 
-A ROM e a BIOS **não estão incluídas** e não são fornecidas aqui: use cópias suas. O instalador confere as duas antes de começar.
+The ROM and the BIOS are **not included** and are not provided here: use your own copies. The installer checks both before it starts.
 
-| Arquivo | SHA-1 |
+| File | SHA-1 |
 |---|---|
-| ROM japonesa | `4f0f493e12c2a8c61b2d809af03f7abf87a85776` |
-| BIOS do GBA | `300c20df6731a33952ded8c436f7f186d25d3492` |
+| Japanese ROM | `4f0f493e12c2a8c61b2d809af03f7abf87a85776` |
+| GBA BIOS | `300c20df6731a33952ded8c436f7f186d25d3492` |
 
-Feito para Windows de 64 bits (testado no Windows 10).
+Made for 64-bit Windows (tested on Windows 10).
 
-## Compilar
+## Build
 
-O passo a passo está em [docs/COMPILAR.md](docs/COMPILAR.md).
+The steps are in [docs/COMPILAR.md](docs/COMPILAR.md) (in Portuguese).
 
-## Créditos
+## Credits
 
-Este projeto só existe por causa do trabalho destas pessoas. A lista completa está em [CREDITOS.md](CREDITOS.md).
+This project only exists because of the work of these people. The full list is in [CREDITOS.md](CREDITOS.md) (in Portuguese).
 
-- **MOTHER 3**: Shigesato Itoi, Nintendo, Brownie Brown e HAL Laboratory.
-- **Tradução em português**: equipe [EarthBound Brasil](http://www.earthboundbrasil.com), com Alex Foffano e Jared Morgan.
-- **Tradução em inglês**: [Tomato, JeffMan, Chewy e equipe](http://mother3.fobby.net), que também ajudaram a versão em português. A v1.3, usada aqui, é de lorenzoone.
-- **gbarecomp e EmeraldRecomp**, a tecnologia que torna o port possível: [Matthew Stanley (mstan)](https://github.com/mstan) e colaboradores.
-- **Mother3Recomp**, o projeto de onde este partiu: [agray0425](https://github.com/agray0425/Mother3Recomp).
-- **Descompilação de MOTHER 3**: [Kurausukun](https://github.com/Kurausukun/mother3) e colaboradores.
+- **MOTHER 3**: Shigesato Itoi, Nintendo, Brownie Brown and HAL Laboratory.
+- **English translation**: [Tomato, JeffMan, Chewy and team](http://mother3.fobby.net), who also helped with the Portuguese version. The v1.3 used here is by lorenzoone.
+- **Portuguese translation**: the [EarthBound Brasil](http://www.earthboundbrasil.com) team, with Alex Foffano and Jared Morgan.
+- **gbarecomp and EmeraldRecomp**, the technology that makes the port possible: [Matthew Stanley (mstan)](https://github.com/mstan) and contributors.
+- **Mother3Recomp**, the project this one started from: [agray0425](https://github.com/agray0425/Mother3Recomp).
+- **MOTHER 3 decompilation**: [Kurausukun](https://github.com/Kurausukun/mother3) and contributors.
 
-## Licença e aviso legal
+## License and legal notice
 
-O código segue a [PolyForm Noncommercial 1.0.0](LICENSE): uso não comercial apenas. Componentes de terceiros mantêm as próprias licenças.
+The code is under the [PolyForm Noncommercial 1.0.0](LICENSE) license: noncommercial use only. Third-party components keep their own licenses.
 
-Projeto de fã, gratuito e sem vínculo com a Nintendo, a HAL Laboratory, a Brownie Brown ou Shigesato Itoi. MOTHER 3 e suas imagens pertencem aos respectivos donos. Este repositório não contém ROM nem BIOS.
+This is a free fan project, not affiliated with Nintendo, HAL Laboratory, Brownie Brown or Shigesato Itoi. MOTHER 3 and its images belong to their respective owners. This repository contains no ROM and no BIOS.

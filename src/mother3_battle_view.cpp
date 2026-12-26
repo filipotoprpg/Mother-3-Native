@@ -1173,7 +1173,11 @@ void BattleView::classify_hud(const ViewMemory& m, unsigned dc) {
                 eff_right_[bg][r] = ent[r][29];
                 ++stats_.effect_bands;
             }
-            for (int c = 0; c < 30; ++c) {
+            // PK Love's frames close at the picture's own top and bottom: their
+            // upright sides do not run on over the black bands.
+            const int la_c = last_battle_animation();
+            const bool closed = (la_c >= 5 && la_c <= 8) || la_c == 145;
+            for (int c = 0; c < 30 && !closed; ++c) {
                 const std::uint16_t e = std::uint16_t(ent[0][c] & ~0x0800u);
                 if (!(kind[0][c] & kColsConst) || (ent[19][c] & ~0x0800u) != e) continue;
                 const int need = kind[0][c] == kSolid ? kBandSolid : kBandLine;
@@ -1461,7 +1465,7 @@ void BattleView::classify_hud(const ViewMemory& m, unsigned dc) {
                 static const bool all_px = [] { const char* v = std::getenv("MOTHER3_WS_PERIODPX_ALL"); return v && *v == '1'; }();
                 auto px_spell = [](int a) {
                     switch (a) {
-                    case 5: case 6: case 145:                       // PK Love alpha, beta, the Masked Man's PK Love
+                    case 5: case 6: case 7: case 8: case 145:       // PK Love alpha, beta, gamma, omega, the Masked Man's PK Love
                     case 10: case 125: case 22: case 23:            // PK Fire beta, ShieldKiller, PK Starstorm, PK Ground
                     case 79: case 80: case 82: case 83: case 84: case 85:   // the monsters' PK (hexagon edges to their vertex)
                     case 142: case 143: case 146:                   // NK Cyborg's beam / bolt, the Masked Man's bolt
@@ -2060,7 +2064,9 @@ bool BattleView::love_turned(const std::uint8_t (*idx)[240], const std::uint8_t 
 // showed at the side just before. The move is found per side: all the ink of
 // the 32 edge columns is the kept picture's, that far further in. (The lids
 // repeat along themselves: of several moves that fit, the longest, which reads
-// the most of the game's own picture.)
+// the most of the game's own picture.) A bar right across the picture (omega's,
+// between the lids) does not move with them: its rows go on level, and what was
+// kept on them is left out.
 bool BattleView::love_outward(int bg, const std::uint8_t (*idx)[240], const std::uint8_t (*pal)[240], std::uint16_t (*out)[160][72]) {
     if (!love_kept_ || love_bg_ != bg || frame_ - love_frame_ > 6) return false;
     // the same picture again (frames in between left out): the same margins
@@ -2076,12 +2082,24 @@ bool BattleView::love_outward(int bg, const std::uint8_t (*idx)[240], const std:
             }
         return true;
     }
+    bool level[160];
+    for (int y = 0; y < 160; ++y) {
+        level[y] = idx[y][0] != 0 && idx[y][239] == idx[y][0] && pal[y][239] == pal[y][0];
+        for (int d = 1; d < 64 && level[y]; ++d)     // the same in from both sides (a hexagon may sit at its middle)
+            level[y] = idx[y][d] == idx[y][0] && pal[y][d] == pal[y][0] && idx[y][239 - d] == idx[y][0] && pal[y][239 - d] == pal[y][0];
+    }
+    for (int y = 0; y < 160;) {     // a bar is 8 rows or more: a lid's own level stretch is not one
+        int e = y;
+        while (e < 160 && level[e] == level[y]) ++e;
+        if (e - y < 8) std::fill(level + y, level + e, false);
+        y = e;
+    }
     for (int side = 0; side < 2; ++side) {
         auto px = [&](int y, int d) { const int x = side ? 239 - d : d; return std::uint16_t(idx[y][x] | (pal[y][x] << 4)); };
         // the kept picture v rows nearer the middle (each half from itself), d columns in
         auto was = [&](int y, int v, int d) {
             const int sy = y < 80 ? y + v : y - v;
-            if ((sy < 80) != (y < 80) || d < -72) return std::uint16_t(0);
+            if ((sy < 80) != (y < 80) || d < -72 || level[sy]) return std::uint16_t(0);
             return love_pic_[std::size_t(sy)][std::size_t(side ? 72 + 239 - d : 72 + d)];
         };
         int move = 0, up = 0;
@@ -2090,7 +2108,7 @@ bool BattleView::love_outward(int bg, const std::uint8_t (*idx)[240], const std:
                 int ink = 0;
                 bool ok = true;
                 for (int y = 0; y < 160 && ok; ++y)
-                    for (int d = 0; d < 32 && ok; ++d) {
+                    for (int d = 0; d < 32 && ok && !level[y]; ++d) {
                         const std::uint16_t a = px(y, d);
                         if (!(a & 15)) continue;
                         ++ink;
@@ -2100,7 +2118,7 @@ bool BattleView::love_outward(int bg, const std::uint8_t (*idx)[240], const std:
             }
         if (!move) return false;
         for (int y = 0; y < 160; ++y)
-            for (int k = 1; k <= 72; ++k) out[side][y][k - 1] = was(y, up, move - k);
+            for (int k = 1; k <= 72; ++k) out[side][y][k - 1] = level[y] ? px(y, 0) : was(y, up, move - k);
     }
     return true;
 }
@@ -2963,11 +2981,12 @@ void BattleView::synth_period(const ViewMemory& m, int bg, unsigned cnt, const s
     bool show = full[0] && full[1];
     // (round 42) PK Love: the pictures no single step fits.
     const int la_love = last_battle_animation();
-    const bool love = la_love == 5 || la_love == 6 || la_love == 145;
+    const bool love = (la_love >= 5 && la_love <= 8) || la_love == 145;   // alpha, beta, gamma, omega, the Masked Man's
+    const bool eye = la_love == 5 || la_love == 8;                       // the ones that end in an opening eye
     if (love && !show) show = love_turned(idx, pal, mpxs);
-    if (la_love == 5 && !show) show = love_outward(bg, idx, pal, mpxs);
-    if ((la_love == 6 || la_love == 145) && !show) show = love_tips(idx, pal, mpxs);
-    if (la_love == 5) love_keep(bg, idx, pal, mpxs, show);
+    if (eye && !show) show = love_outward(bg, idx, pal, mpxs);
+    if (love && la_love != 5 && !show) show = love_tips(idx, pal, mpxs);
+    if (eye) love_keep(bg, idx, pal, mpxs, show);
     // Shapes cut by the screen's side (PK Love's hexagons, the user's go-ahead
     // to complete them from an identical neighbour): every shape the edge cuts
     // takes its missing part from a twin inside the picture (same height, its
