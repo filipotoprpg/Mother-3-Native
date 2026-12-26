@@ -2,6 +2,7 @@
 
 #include "atomic_file.h"
 #include "mod_state.h"
+#include "ui_text.h"
 
 #include <chrono>
 #include <cstdio>
@@ -149,6 +150,7 @@ bool SlotStore::load_one(int v) {
     if (ok < 3)
         std::fprintf(stderr, "[m3-saves] slot %s: only %d/6 sectors pass the game's checksum\n",
                      key.c_str(), ok);
+    if (on_read) on_read(r);
     records_[v] = std::make_unique<SlotRecord>(std::move(r));
     return true;
 }
@@ -250,7 +252,7 @@ bool file_replaceable(const fs::path& p, std::string* why, std::string* user_why
     const DWORD attr = GetFileAttributesW(p.wstring().c_str());
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY)) {
         if (why) *why = p.string() + " is read-only";
-        if (user_why) *user_why = "o arquivo está protegido contra gravação";
+        if (user_why) *user_why = gbarecomp::tr("o arquivo está protegido contra gravação");
         return false;
     }
     HANDLE h = CreateFileW(p.wstring().c_str(), DELETE | FILE_READ_ATTRIBUTES,
@@ -260,7 +262,7 @@ bool file_replaceable(const fs::path& p, std::string* why, std::string* user_why
         const DWORD err = GetLastError();
         if (why) *why = p.string() + " cannot be replaced (in use by another program?, error " +
                         std::to_string(err) + ")";
-        if (user_why) *user_why = "o arquivo está em uso por outro programa";
+        if (user_why) *user_why = gbarecomp::tr("o arquivo está em uso por outro programa");
         return false;
     }
     CloseHandle(h);
@@ -289,7 +291,7 @@ bool SlotStore::battery_writable(std::string* why, std::string* user_why) const 
     if (battery_.empty()) return true;   // no file behind the chip: nothing to check
     const fs::path dir = battery_.has_parent_path() ? battery_.parent_path() : fs::path(".");
     if (!directory_writable(dir, "save directory", why)) {
-        if (user_why) *user_why = "a pasta de saves não está disponível ou o disco está cheio";
+        if (user_why) *user_why = gbarecomp::tr("a pasta de saves não está disponível ou o disco está cheio");
         return false;
     }
     return file_replaceable(battery_, why, user_why);
@@ -301,12 +303,12 @@ bool SlotStore::slot_writable(int v, std::string* why, std::string* user_why) co
     const std::string key = slot_key(v);
     if (unavailable_[v] == Unavail::Foreign) {
         if (why) *why = key + ".mods is in another format of the store (another build)";
-        if (user_why) *user_why = "o arquivo é de outra versão do jogo";
+        if (user_why) *user_why = gbarecomp::tr("o arquivo é de outra versão do jogo");
         return false;
     }
     if (unavailable_[v] == Unavail::Locked) {
         if (why) *why = key + ".mods could not be read (in use by another program?)";
-        if (user_why) *user_why = "o arquivo não pôde ser lido";
+        if (user_why) *user_why = gbarecomp::tr("o arquivo não pôde ser lido");
         return false;
     }
     for (const char* ext : {".mods", ".bak"})

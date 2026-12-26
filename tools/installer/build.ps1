@@ -4,6 +4,7 @@ build.ps1 -- makes "Instalar MOTHER 3.exe" (one file).
   -Game    a working folder of the game: its images, DLLs and game.toml are used
   -Exe     the players' build of the game (default: build\Mother3RecompPTBR.exe)
   -Patch   the PT-BR patch, mother3.ups
+  -PatchEn the English patch v1.3, mother3.ups
   -Out     the installer to write
 
 What goes inside is the list in pack.py: never a ROM, a BIOS, a save or a log.
@@ -11,6 +12,7 @@ What goes inside is the list in pack.py: never a ROM, a BIOS, a save or a log.
 param(
   [Parameter(Mandatory = $true)][string]$Game,
   [Parameter(Mandatory = $true)][string]$Patch,
+  [Parameter(Mandatory = $true)][string]$PatchEn,
   [Parameter(Mandatory = $true)][string]$Out,
   [string]$Exe,
   [switch]$KeepPayload,   # only the installer's own code changed
@@ -25,14 +27,14 @@ $inside = (Get-Item $Exe).VersionInfo.ProductVersion
 if ($inside -ne $version) { throw "the game says it is $inside, VERSION says $version : build the game again" }
 $env:PATH = 'C:\msys64\mingw64\bin;' + $env:PATH
 New-Item -ItemType Directory -Force $Work, (Split-Path -Parent $Out) | Out-Null
-if (-not $KeepPayload) { python (Join-Path $PSScriptRoot 'pack.py') $Exe $Game $Patch (Join-Path $Work 'payload.xz') } else { $global:LASTEXITCODE = 0 }
+if (-not $KeepPayload) { python (Join-Path $PSScriptRoot 'pack.py') $Exe $Game $Patch $PatchEn (Join-Path $Work 'payload.xz') } else { $global:LASTEXITCODE = 0 }
 if ($LASTEXITCODE -ne 0) { throw 'pack.py failed' }
 Copy-Item (Join-Path $root 'variants\mother3ptbr\launcher\icon.ico') (Join-Path $Work 'icon.ico') -Force
 # the logo, cut from the title picture (manifest.ini: region of title_logo)
 ffmpeg -y -loglevel error -i (Join-Path $Game 'assets\hd\boot\08_title.png') -vf 'crop=1105:283:398:250' (Join-Path $Work 'logo.png')
 if ($LASTEXITCODE -ne 0) { throw 'the logo could not be cut' }
-# the window's letters: the port's menu font, from the ROM of the working folder
-python (Join-Path $PSScriptRoot 'font.py') (Join-Path $Game 'variants\mother3ptbr\roms\mother3_ptbr.gba') (Join-Path $Work 'font.bin')
+# the window's letters: the port's menu font, from the ROMs of variants\
+python (Join-Path $PSScriptRoot 'font.py') (Join-Path $root 'variants\mother3ptbr\roms\mother3_ptbr.gba') (Join-Path $root 'variants\mother3\roms\mother3_jpn.gba') (Join-Path $Work 'font.bin')
 if ($LASTEXITCODE -ne 0) { throw 'font.py failed' }
 foreach ($f in 'installer.rc', 'resource.h', 'installer.manifest', 'installer.cpp') { Copy-Item (Join-Path $PSScriptRoot $f) $Work -Force }
 $rc = Join-Path $Work 'installer.rc'

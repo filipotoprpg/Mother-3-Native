@@ -112,18 +112,10 @@ void enable_battle_description_seams() {
     // Registration alone never changes guest behaviour; the callbacks decline
     // every call unless battle_descriptions_auto() holds.
     gba_mod_set_function_hook_enabled(kHookId, 1);
-    // The PT-BR variant's game.toml declares the seams (its generated code
-    // calls them): live from the start, so a state loaded with a list open
-    // already lays its description out without the "SELECT" sprite. Other
-    // variants only after a seam answered (never without the declaration).
-#if defined(GBARECOMP_BUILTIN_SHA1)
-    static const char kPtbr[] = "330c62deaf9d285ce316e13a65feb784cec9030f";
-    const char* sha = GBARECOMP_BUILTIN_SHA1;
-    bool ptbr = sha && std::strlen(sha) == sizeof(kPtbr) - 1;
-    for (std::size_t i = 0; ptbr && kPtbr[i]; ++i)
-        ptbr = std::tolower(static_cast<unsigned char>(sha[i])) == kPtbr[i];
-    if (ptbr) note_battle_description_seam();
-#endif
+    // variants/port_hooks.toml declares the seams (the generated code calls
+    // them): live from the start, so a state loaded with a list open already
+    // lays its description out without the "SELECT" sprite.
+    note_battle_description_seam();
 }
 
 } // namespace mother3

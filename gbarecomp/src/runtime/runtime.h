@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace gbarecomp {
 
@@ -71,6 +72,13 @@ struct RunOptions {
     // remembered path.
     const char*   installed_bios = nullptr;
     const char*   installed_rom = nullptr;
+    // One executable for several ROMs of one game (its languages): the game.toml
+    // of the ROM that runs instead of the build's own ("": none), the file that remembers
+    // its picked path instead of rom.cfg, and a battery save the ROMs share
+    // (absolute). Null: the defaults.
+    const char*   game_config = nullptr;
+    const char*   rom_cache_filename = nullptr;
+    const char*   battery_save = nullptr;
 
     // Non-null opts this game into the data-only .gbamod package catalog.
     // Packages target this stable ID plus builtin_rom_sha1 and may activate
@@ -161,6 +169,9 @@ struct RunOptions {
     // string in a translation's table). Code bytes must not be touched: the
     // generated C is compiled from the unpatched image. Null: the ROM as is.
     void (*rom_fixups)(std::uint8_t* rom, std::size_t size) = nullptr;
+    // The same for a FLASH battery save read from its file, before the chip
+    // gets it: the file itself changes only when the game saves.
+    void (*save_fixups)(std::uint8_t* data, std::size_t size) = nullptr;
 
     // Optional HD screen overlay (hd_screens.h): player-supplied pictures for
     // a few full-screen moments (boot screens, a title logo), recognised by the
@@ -263,6 +274,12 @@ struct RunOptions {
     bool (*ui_game_windows_back)() = nullptr;
     bool (*ui_game_quit_requested)() = nullptr;
     const char* ui_about_line = nullptr;
+    // One more top-level menu after Ajuda (e.g. the language).
+    const char* ui_game_last_menu_title = nullptr;
+    void (*ui_game_last_menu_draw)() = nullptr;
+    // The interface in another language (ui_text.h): the text for one written
+    // in the sources. Null: as written.
+    const char* (*ui_translate)(const char* text) = nullptr;
 
     // Optional pixel font for the in-game menu bar (GBARECOMP_RUNTIME_UI
     // builds), made of the game's own glyphs: ui_font_pixel_em font pixels per
@@ -272,6 +289,10 @@ struct RunOptions {
     // or not usable: the port's own UI font.
     int ui_font_pixel_em = 0;
     bool (*ui_font_pixel_glyph)(unsigned codepoint, UiPixelGlyph* out) = nullptr;
+    // Characters (UTF-8) to load besides those, e.g. another writing system;
+    // screen pixels per font pixel at 1080p.
+    std::string (*ui_font_characters)() = nullptr;
+    float ui_font_pixel_scale = 1.5f;
 
     // Requests recomp-ui's physically-small/high-density touch presentation:
     // near-full-screen panels, larger hit targets, and touch-oriented footer

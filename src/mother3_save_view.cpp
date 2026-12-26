@@ -19,9 +19,7 @@
 //  * fades: PAL RAM moves between black and the menu palette kept at
 //    gSomeBlend+0xC624 (0x0202264C, BG half); DISPCNT reads 0 for the first
 //    frames of the opening. Open ~16 frames, close ~32 frames.
-//  * main font: 16x16 1bpp glyphs at ROM 0x08CE39F0 (2 bytes per row, MSB
-//    left, 32 bytes per glyph, index = ASCII - 0x20), advances at 0x08D1CE78
-//    (same index); the space is not drawn and advances 3. Cap top on row 4,
+//  * main font: mother3_rom_font.h; the space is not drawn and advances 3. Cap top on row 4,
 //    baseline row 11. Verified pixel-exact against "Monte Oriander", "Plat",
 //    "Sim" and "Tudo bem salvar por cima?" drawn by the game.
 //  * frog: field sprite 0x81 (frame bank 0 entry 0x81, sheet bank 0 entry
@@ -38,12 +36,16 @@
 
 #include "mother3_save_view.h"
 
+#include "mother3_language.h"
+
+#include "mother3_rom_font.h"
 #include "mother3_rom_sprite.h"
 
 #include "gba_bus.h"
 #include "gba_io.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
+#include "ui_text.h"
 
 #include <algorithm>
 #include <atomic>
@@ -56,6 +58,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -73,8 +76,6 @@ constexpr std::uint32_t kSaveCursor = 0x0201902C;
 constexpr std::uint32_t kHeaderEntries = 0x020050C8;
 constexpr std::uint32_t kEntrySize = 0x64;
 constexpr std::uint32_t kTargetBgPal = kSomeBlend + 0xC624;
-constexpr std::uint32_t kFont = 0x08CE39F0;
-constexpr std::uint32_t kFontWidths = 0x08D1CE78;
 constexpr std::uint32_t kFrogPalette = 0x09A41BA4;
 constexpr unsigned kFrogSprite = 0x81;
 constexpr std::uint32_t kArrowUpTile = 0x09C97CC8;
@@ -380,49 +381,46 @@ void render_prompt_layer(const Mem& m, PromptLayer* L) {
 // ---- font (ROM) ----------------------------------------------------------------
 struct Font {
     bool ok = false;
-    std::uint16_t rows[96][16] = {};
-    std::uint8_t adv[96] = {};
-    void load(const Mem& m) {
-        ok = m.in_rom(kFont, 96 * 32) && m.in_rom(kFontWidths, 96);
-        if (!ok) return;
-        for (int c = 0; c < 96; ++c) {
-            for (int r = 0; r < 16; ++r)
-                rows[c][r] = std::uint16_t((m.r8(kFont + c * 32 + 2 * r) << 8) | m.r8(kFont + c * 32 + 2 * r + 1));
-            adv[c] = m.r8(kFontWidths + c);
+    void load() {
+        romfont::Glyph m;
+        ok = romfont::glyph('M', &m);
+    }
+    const romfont::Glyph* get(unsigned cp) const {
+        auto it = seen.find(cp);
+        if (it == seen.end()) {
+            romfont::Glyph g;
+            if (!romfont::glyph(cp, &g) || cp == ' ') g = romfont::Glyph{};
+            if (g.advance == 0) g.advance = 3;   // the space: not drawn, 3 px (measured)
+            it = seen.emplace(cp, g).first;
         }
-        adv[0] = 3;   // the space: not drawn, 3 px (measured)
-        // Sanity: 'M' (rows 4-11) as the game draws it in "Monte Oriander".
-        static const std::uint16_t kM[8] = {0x8200, 0x8200, 0xC600, 0xC600, 0xAA00, 0xAA00, 0x9200, 0x9200};
-        for (int r = 0; r < 8; ++r)
-            if (rows['M' - 0x20][4 + r] != kM[r]) ok = false;
-        if (adv['M' - 0x20] != 8) ok = false;
-        if (!ok) std::fprintf(stderr, "[mother3:saveview] main font not found at %08X: header text off\n", kFont);
+        return &it->second;
     }
     int width(const std::string& s, int tracking = 0) const {
         int w = 0;
-        for (unsigned char c : s) w += (c >= 0x20 && c < 0x80 ? adv[c - 0x20] : 3) + tracking;
+        const char* p = s.c_str();
+        while (const unsigned cp = romfont::next_char(&p)) w += get(cp)->advance + tracking;
         return w > 0 ? w - 1 - tracking : 0;
     }
     // Draws with the glyph cell's top-left at (x, y) (cap top = y + 4).
     void draw(Canvas& cv, int x, int y, const std::string& s, Px color, const Clip& clip, int tracking = 0) const {
         if (!ok) return;
-        for (unsigned char c : s) {
-            if (c < 0x20 || c >= 0x80) { x += 3; continue; }
-            if (c != ' ') {
-                for (int r = 0; r < 16; ++r) {
-                    const int Y = y + r;
-                    if (Y < clip.y0 || Y >= clip.y1) continue;
-                    const std::uint16_t bits = rows[c - 0x20][r];
-                    for (int k = 0; k < 16; ++k)
-                        if (bits & (0x8000u >> k)) {
-                            const int X = x + k;
-                            if (X >= clip.x0 && X < clip.x1) cv.put(X, Y, color);
-                        }
-                }
+        const char* p = s.c_str();
+        while (const unsigned cp = romfont::next_char(&p)) {
+            const romfont::Glyph* g = get(cp);
+            for (int r = 0; r < 16; ++r) {
+                const int Y = y + r;
+                if (Y < clip.y0 || Y >= clip.y1) continue;
+                for (int k = 0; k < 16; ++k)
+                    if (g->rows[r] & (0x8000u >> k)) {
+                        const int X = x + k;
+                        if (X >= clip.x0 && X < clip.x1) cv.put(X, Y, color);
+                    }
             }
-            x += adv[c - 0x20] + tracking;
+            x += g->advance + tracking;
         }
     }
+private:
+    mutable std::unordered_map<unsigned, romfont::Glyph> seen;
 };
 
 // ---- frog (sprite 0x81 from ROM) ------------------------------------------------
@@ -902,7 +900,7 @@ struct View {
         ready = true;
         const char* t = std::getenv("MOTHER3_SAVE_VIEW_TRACE");
         trace = t && *t && *t != '0';
-        font.load(m);
+        font.load();
         frog_sprite.load(m);
         if (!frog_sprite.ok) std::fprintf(stderr, "[mother3:saveview] frog sprite 0x81 not decoded\n");
         cricket_sprite.load();
@@ -1359,12 +1357,12 @@ struct View {
 
     std::string header_word(const SaveListModel& mdl) const {
         switch (mdl.header) {
-        case SaveHeader::Save: return "Salvar";
-        case SaveHeader::Load: return "Abrir";
-        case SaveHeader::Erase: return "Apagar";
+        case SaveHeader::Save: return gbarecomp::tr("Salvar");
+        case SaveHeader::Load: return gbarecomp::tr("Abrir");
+        case SaveHeader::Erase: return gbarecomp::tr("Apagar");
         case SaveHeader::Copy:
-            if (mdl.copy_target >= 0 && mdl.copy_target < mdl.rows) return "Copiar para " + label(mdl, mdl.copy_target);
-            return "Copiar";
+            if (mdl.copy_target >= 0 && mdl.copy_target < mdl.rows) return gbarecomp::tr_fill("Copiar para {0}", {label(mdl, mdl.copy_target)});
+            return gbarecomp::tr("Copiar");
         }
         return "";
     }
@@ -1686,14 +1684,14 @@ bool View::present(std::uint8_t* out, std::uint32_t W32, std::uint32_t H32, cons
         if (is_placeholder && mdl.empty[e]) {
             // The game's "Vazio" (measured: cell at box (103, 24)).
             const Clip c{std::max(band.x0, x), std::max(band.y0, y), std::min(band.x1, x + kBoxW), std::min(band.y1, y + kBoxH)};
-            font.draw(cv, x + 103, y + 24, mdl.locked[e] ? "Bloqueado" : "Vazio", kText, c);
+            font.draw(cv, x + 103, y + 24, mdl.locked[e] ? gbarecomp::tr("Bloqueado") : gbarecomp::tr("Vazio"), kText, c);
         } else if (pic && pic->w == kBoxW && mdl.empty[e] && mdl.locked[e] && f == 0.0f) {
             // A slot whose file could not be read: the game draws it as an
             // empty box ("Vazio"); its word is replaced.
             const Clip c{std::max(band.x0, x), std::max(band.y0, y), std::min(band.x1, x + kBoxW), std::min(band.y1, y + kBoxH)};
             const Px fill = pic->at(7, 40);
             cv.fill(std::max(c.x0, x + 100), std::max(c.y0, y + 26), std::min(c.x1, x + 150), std::min(c.y1, y + 38), fill);
-            font.draw(cv, x + 103, y + 24, "Bloqueado", kText, c);
+            font.draw(cv, x + 103, y + 24, gbarecomp::tr("Bloqueado"), kText, c);
         }
         // Slot number, bottom-left (2.1): x +8 selected / +6 dimmed, cap top +49.
         const std::string lab = label(mdl, e);
@@ -1911,10 +1909,7 @@ void save_view_invalidate(std::uint32_t key) {
 }
 
 gbarecomp::PresentFilterFn save_view_filter(const char* sha1) {
-    static const char kPtbr[] = "330c62deaf9d285ce316e13a65feb784cec9030f";
-    if (!sha1 || std::strlen(sha1) != sizeof(kPtbr) - 1) return nullptr;
-    for (std::size_t i = 0; kPtbr[i]; ++i)
-        if (std::tolower(static_cast<unsigned char>(sha1[i])) != kPtbr[i]) return nullptr;
+    if (!lang::game(sha1)) return nullptr;
     const char* e = std::getenv("MOTHER3_SAVE_VIEW");
     if (e && *e == '0') {
         std::fprintf(stderr, "[mother3:saveview] disabled (MOTHER3_SAVE_VIEW=0)\n");

@@ -18,9 +18,17 @@ Site: <http://www.earthboundbrasil.com>
 
 A tradução é gratuita, não oficial e nunca pode ser vendida. Seu uso e sua distribuição devem parar se MOTHER 3 for lançado oficialmente no Brasil.
 
-## Tradução em inglês
+## Tradução em inglês (The MOTHER 3 Fan Translation, v1.3)
 
-**Tomato** e a equipe da tradução de fãs: <http://mother3.fobby.net>
+- **Tomato**: tradução e hacking
+- **JeffMan**: hacking
+- **Chewy**: traduções adicionais
+- **lorenzoone**: versão 1.3
+- **byuu, DoctorFedora, sblur, Exophase, harmony7, Kevin_b_er, Gideon Zhi, demi, Reidman, Jonk, Klarth e METC**: ajuda
+
+Site: <http://mother3.fobby.net>
+
+A tradução é gratuita e não oficial.
 
 ## Recompilação
 

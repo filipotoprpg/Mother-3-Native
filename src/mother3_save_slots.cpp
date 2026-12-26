@@ -16,6 +16,7 @@
 //     0x1A / 0x1B ("save/copy failed"); sub_0805173C has no failure path.
 #include "mother3_save_slots.h"
 
+#include "mother3_save_names.h"
 #include "mother3_save_store.h"
 #include "mother3_save_view.h"
 #include "mod_function_hooks.h"
@@ -25,6 +26,7 @@
 #include "save_seams.h"
 #include "test_tools.h"
 #include "gba_bus.h"
+#include "ui_text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -330,17 +332,19 @@ Entry raw_entry(int v) {
 constexpr std::size_t kColourByte = kEntryColourOffset;
 constexpr std::uint32_t kPromptKind = 0x02016028u + 0x41C8u;   // gSomeBlend+0x41C8: 2 = colour picker
 
-std::uint32_t pick_base(const Entry& e) {
+// (round 50) The name does not count: it is written in the letters of the
+// language that runs. A pick made before that counted it.
+std::uint32_t pick_base(const Entry& e, bool with_name = false) {
     std::uint32_t h = 0x811C9DC5u;
     for (std::size_t i = 0; i < kEntryBytes; ++i) {
-        h ^= i == kColourByte ? 0u : e[i];
+        h ^= i == kColourByte || (!with_name && i >= 0x36 && i < 0x46) ? 0u : e[i];
         h *= 0x01000193u;
     }
     return h;
 }
 
 bool pick_applies(const State::Pick& p, const Entry& raw) {
-    return entry_valid(raw.data()) && p.base == pick_base(raw) && raw[kColourByte] != p.colour;
+    return entry_valid(raw.data()) && (p.base == pick_base(raw) || p.base == pick_base(raw, true)) && raw[kColourByte] != p.colour;
 }
 
 std::filesystem::path picks_path() {
@@ -834,9 +838,8 @@ std::string slot_label(int v) {
 
 // A manual write that did not happen (design C2): loud log + host notice.
 void notice_not_written(const char* verb, int v, const std::string& user_why) {
-    gbarecomp::runtime_post_notice(std::string("Não foi possível ") + verb + " o save " + slot_label(v) + ": " +
-                                       user_why + ". O save anterior foi mantido.",
-                                   6.0f);
+    const std::string text = std::string("Não foi possível ") + verb + " o save {0}: {1}. O save anterior foi mantido.";
+    gbarecomp::runtime_post_notice(gbarecomp::tr_fill(text.c_str(), {slot_label(v), user_why}), 6.0f);
 }
 
 // An autosave that was not written (verify round 2: it was silent). Once per
@@ -845,15 +848,14 @@ bool g_auto_fail_noticed = false;
 void notice_auto_not_written(const std::string& user_why) {
     if (g_auto_fail_noticed) return;
     g_auto_fail_noticed = true;
-    gbarecomp::runtime_post_notice("Não foi possível fazer o salvamento automático: " + user_why +
-                                       ". O save AUTO anterior foi mantido.",
-                                   6.0f);
+    gbarecomp::runtime_post_notice(gbarecomp::tr_fill("Não foi possível fazer o salvamento automático: {0}. "
+                                                      "O save AUTO anterior foi mantido.", {user_why}), 6.0f);
 }
 std::string auto_error_reason(const std::string& err) {
     if (err.find("backup") != std::string::npos || err.find("replacement") != std::string::npos)
-        return "o arquivo está em uso por outro programa";
-    if (err.find("could not be read") != std::string::npos) return "o arquivo não pôde ser lido";
-    return "erro ao gravar o arquivo";
+        return gbarecomp::tr("o arquivo está em uso por outro programa");
+    if (err.find("could not be read") != std::string::npos) return gbarecomp::tr("o arquivo não pôde ser lido");
+    return gbarecomp::tr("erro ao gravar o arquivo");
 }
 
 // Slots whose files were read again (SlotStore::retry_unavailable): the list
@@ -894,11 +896,10 @@ void notice_unavailable_once() {
         if (s.store.unavailable(v) != SlotStore::Unavail::None) slots.push_back(slot_label(v));
     std::string list;
     for (std::size_t i = 0; i < slots.size(); ++i)
-        list += (i == 0 ? "" : i + 1 == slots.size() ? " e " : ", ") + slots[i];
-    gbarecomp::runtime_post_notice(slots.size() == 1
-                                       ? "O save " + list + " não pôde ser lido e não será substituído."
-                                       : "Os saves " + list + " não puderam ser lidos e não serão substituídos.",
-                                   8.0f);
+        list += (i == 0 ? "" : i + 1 == slots.size() ? gbarecomp::tr(" e ") : ", ") + slots[i];
+    gbarecomp::runtime_post_notice(gbarecomp::tr_fill(slots.size() == 1
+                                       ? "O save {0} não pôde ser lido e não será substituído."
+                                       : "Os saves {0} não puderam ser lidos e não serão substituídos.", {list}), 8.0f);
 }
 
 // Preflight of a manual write (C2), before the game writes anything: refused,
@@ -911,7 +912,7 @@ bool write_preflight(const char* op, const char* verb, int v) {
     if (v < 3) {
         if (s.store.battery_writable(&why, &user)) return true;
         std::fprintf(stderr, "[m3-saves] %s INTO %02d REFUSED: %s\n", op, v, why.c_str());
-        notice_not_written(verb, v, user.empty() ? "o arquivo está protegido ou em uso" : user);
+        notice_not_written(verb, v, user.empty() ? gbarecomp::tr("o arquivo está protegido ou em uso") : user);
         return false;
     }
     if (s.store.unavailable(v) != SlotStore::Unavail::None) {
@@ -923,13 +924,13 @@ bool write_preflight(const char* op, const char* verb, int v) {
         if (!changed.empty()) after_slots_reread(changed);
         if (s.store.unavailable(v) == SlotStore::Unavail::None) {
             std::fprintf(stderr, "[m3-saves] %s INTO %02d REFUSED: its file became readable just now\n", op, v);
-            notice_not_written(verb, v, "o arquivo acabou de ficar disponível; confira o save e tente novamente");
+            notice_not_written(verb, v, gbarecomp::tr("o arquivo acabou de ficar disponível; confira o save e tente novamente"));
             return false;
         }
     }
-    if (!s.store.healthy(&why)) user = "a pasta de saves não está disponível ou o disco está cheio";
+    if (!s.store.healthy(&why)) user = gbarecomp::tr("a pasta de saves não está disponível ou o disco está cheio");
     else if (!s.store.slot_writable(v, &why, &user)) {
-        if (user.empty()) user = "o arquivo está protegido ou em uso";
+        if (user.empty()) user = gbarecomp::tr("o arquivo está protegido ou em uso");
     } else {
         return true;
     }
@@ -945,7 +946,7 @@ void commit_slot(Ctx& c, int v, const std::uint8_t* entry) {
         std::fprintf(stderr, "[m3-saves] SAVE INTO %02d INCOMPLETE (sectors 0x%02X): not written\n", v,
                      c.staged_mask);
         c.failed = true;
-        if (!c.autosave) notice_not_written("gravar", v, "os dados do jogo chegaram incompletos");
+        if (!c.autosave) notice_not_written("gravar", v, gbarecomp::tr("os dados do jogo chegaram incompletos"));
         return;
     }
     int bad = 0;
@@ -954,7 +955,7 @@ void commit_slot(Ctx& c, int v, const std::uint8_t* entry) {
         std::fprintf(stderr, "[m3-saves] SAVE INTO %02d: %d sector(s) fail the checksum: not written\n",
                      v, bad);
         c.failed = true;
-        if (!c.autosave) notice_not_written("gravar", v, "os dados do jogo chegaram corrompidos");
+        if (!c.autosave) notice_not_written("gravar", v, gbarecomp::tr("os dados do jogo chegaram corrompidos"));
         return;
     }
     SlotRecord r;
@@ -983,7 +984,7 @@ void commit_slot(Ctx& c, int v, const std::uint8_t* entry) {
         std::fprintf(stderr, "[m3-saves] SAVE INTO %02d NOT WRITTEN: %s (previous file kept)\n", v,
                      err.c_str());
         c.failed = true;
-        notice_not_written("gravar", v, "erro ao escrever o arquivo");
+        notice_not_written("gravar", v, gbarecomp::tr("erro ao escrever o arquivo"));
         return;
     }
     c.committed = true;
@@ -1007,7 +1008,7 @@ void commit_entry_only(Ctx& c, int v, const std::uint8_t* entry) {
     if (!s.store.write(r, &err)) {
         std::fprintf(stderr, "[m3-saves] %s OF %02d NOT WRITTEN: %s\n", op_name(c.op), v, err.c_str());
         c.failed = true;
-        notice_not_written(c.op == Op::Erase ? "apagar" : "gravar", v, "erro ao escrever o arquivo");
+        notice_not_written(c.op == Op::Erase ? "apagar" : "gravar", v, gbarecomp::tr("erro ao escrever o arquivo"));
         return;
     }
     c.committed = true;
@@ -1232,7 +1233,7 @@ int on_write(ArmCpuState* cpu) {
         static std::uint64_t noticed_gen = ~0ull;
         if (noticed_gen != gbarecomp::runtime_restore_generation()) {
             noticed_gen = gbarecomp::runtime_restore_generation();
-            gbarecomp::runtime_post_notice("Save interrompido: nada foi gravado.");
+            gbarecomp::runtime_post_notice(gbarecomp::tr("Save interrompido: nada foi gravado."));
         }
         return own_return(cpu, 0);
     }
@@ -1585,7 +1586,7 @@ int on_nullsub3(ArmCpuState* cpu) {
         s.ctx.clear();
         s.chain = State::Chain::Idle;
         if (committed) g_auto_fail_noticed = false;   // a failure of this write is noticed (poll)
-        else notice_auto_not_written("erro ao preparar os dados do jogo");
+        else notice_auto_not_written(gbarecomp::tr("erro ao preparar os dados do jogo"));
         const int room = bus_read_u16(kCurRoom);
         std::fprintf(stderr, "[m3-saves] autosave room %d pos %u,%u: %s (save r0=%u, sp=%08X, min sp=%08X)\n",
                      room, unsigned(bus_read_u16(0x0200C3C8u)), unsigned(bus_read_u16(0x0200C3CAu)),
@@ -1639,14 +1640,14 @@ int on_nullsub3(ArmCpuState* cpu) {
     std::string why;
     std::string user;
     if (!s.store.healthy(&why)) {
-        user = "a pasta de saves não está disponível ou o disco está cheio";
+        user = gbarecomp::tr("a pasta de saves não está disponível ou o disco está cheio");
     } else if (s.store.unavailable(kAutoSlot) != SlotStore::Unavail::None) {
         const std::vector<int> changed = s.store.retry_unavailable(false);
         if (!changed.empty()) refresh_snapshot();
         if (!s.store.slot_writable(kAutoSlot, &why, &user) && user.empty())
-            user = "o arquivo não pôde ser lido";
+            user = gbarecomp::tr("o arquivo não pôde ser lido");
     } else if (!s.store.slot_writable(kAutoSlot, &why, &user) && user.empty()) {
-        user = "o arquivo está protegido ou em uso";
+        user = gbarecomp::tr("o arquivo está protegido ou em uso");
     }
     if (!user.empty()) {
         std::fprintf(stderr, "[m3-saves] autosave skipped in room %d: %s\n", room, why.c_str());
@@ -2489,7 +2490,7 @@ const char* capture_guard() {
 // until the next room change -- natively too (verify round 2: the same AUTO
 // bytes in native slot 1 of base_bd0394b load silent; the native game never
 // saves there, it has no frog). An AUTO is made at the next room instead.
-// Room 61 (the round-35 secret room, mother3_secret_room.cpp): the party there
+// Room 61 (the port's own room): the party there
 // is child Lucas alone, the real party kept by the mod until the way out; a
 // battery save made inside would keep the child party for good.
 constexpr int kBuiltinDeny[] = {5, 61};
@@ -2522,6 +2523,7 @@ void enable(const char* rom_sha1) {
         return;
     }
     s.rom_sha1 = rom_sha1 ? rom_sha1 : "";
+    s.store.on_read = savenames::record;   // the names in the letters of the current language
     for (auto& ch : s.rom_sha1) ch = char(std::tolower(static_cast<unsigned char>(ch)));
     const char* t = std::getenv("MOTHER3_SAVESLOTS_TRACE");
     s.trace = t && *t && *t != '0';

@@ -1,6 +1,8 @@
 // mother3_update.cpp -- Ajuda > "Verificar atualizações" (see mother3_update.h).
 #include "mother3_update.h"
 
+#include "ui_text.h"
+
 #include "test_tools.h"
 #include "win_paths.h"
 
@@ -33,6 +35,7 @@
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui_wrap.h"
 #endif
 
 #ifndef MOTHER3_VERSION
@@ -294,7 +297,7 @@ const char* fetch(unsigned run, const Release& rel, const std::wstring& file) {
             g.got = got += n;
             return wrote && got <= rel.size && g.run.load() == run;
         })) return e;
-    if (!wrote) return GetLastError() == ERROR_DISK_FULL ? "Acabou o espaço no disco. Libere espaço e tente de novo." : kNoWrite;
+    if (!wrote) return GetLastError() == ERROR_DISK_FULL ? gbarecomp::tr("Acabou o espaço no disco. Libere espaço e tente de novo.") : kNoWrite;
     if (got != rel.size) return kDamaged;
     std::string want = rel.sha256;
     std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return char(std::tolower(c)); });
@@ -358,7 +361,10 @@ void close() {   // also stops a check or a download
 
 }  // namespace
 
-const char* version_line() { return "Versão " MOTHER3_VERSION; }
+const char* version_line() {
+    static const std::string s = gbarecomp::tr_fill("Versão {0}", {MOTHER3_VERSION});
+    return s.c_str();
+}
 
 void start() {
 #if defined(_WIN32)
@@ -373,7 +379,7 @@ void start() {
 #if defined(GBARECOMP_RUNTIME_UI)
 void draw_help_item() {
 #if defined(_WIN32)
-    if (ImGui::MenuItem("Verificar atualizações")) begin_check();
+    if (ImGui::MenuItem(gbarecomp::tr("Verificar atualizações"))) begin_check();
 #endif
 }
 
@@ -412,7 +418,7 @@ void draw_window() {
     ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowBgAlpha(1.0f);
     bool open = true;
-    if (ImGui::Begin("Atualização", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+    if (ImGui::Begin(gbarecomp::tr("Atualização"), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Dummy(ImVec2(width, 0.0f));
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
@@ -424,44 +430,44 @@ void draw_window() {
         };
         switch (page) {
             case Page::kChecking:
-                ImGui::TextUnformatted("Procurando atualizações...");
+                ImGui::TextUnformatted(gbarecomp::tr("Procurando atualizações..."));
                 ImGui::Spacing();
-                if (main_button("Cancelar")) open = false;
+                if (main_button(gbarecomp::tr("Cancelar"))) open = false;
                 break;
             case Page::kLatest:
-                ImGui::TextUnformatted("Não há atualizações.");
-                ImGui::Text("Esta é a versão mais recente: %s", current().c_str());
+                ImGui::TextUnformatted(gbarecomp::tr("Não há atualizações."));
+                ImGui::Text(gbarecomp::tr("Esta é a versão mais recente: %s"), current().c_str());
                 ImGui::Spacing();
-                if (main_button("Fechar")) open = false;
+                if (main_button(gbarecomp::tr("Fechar"))) open = false;
                 break;
             case Page::kOffer:
-                ImGui::Text("Há uma nova versão: %s", rel.version.c_str());
-                ImGui::TextUnformatted("O jogo vai fechar, atualizar e abrir de novo. O progresso não salvo será perdido.");
+                ImGui::Text(gbarecomp::tr("Há uma nova versão: %s"), rel.version.c_str());
+                gbarecomp::ui_text(gbarecomp::tr("O jogo vai fechar, atualizar e abrir de novo. O progresso não salvo será perdido."));
                 ImGui::Spacing();
-                if (main_button("Atualizar")) begin_download();
+                if (main_button(gbarecomp::tr("Atualizar"))) begin_download();
                 ImGui::SameLine();
-                if (ImGui::Button("Agora não")) open = false;
+                if (ImGui::Button(gbarecomp::tr("Agora não"))) open = false;
                 break;
             case Page::kDownloading:
             case Page::kQuit: {
                 const std::uint64_t got = page == Page::kQuit ? rel.size : g.got.load();
                 char size[64];
-                std::snprintf(size, sizeof size, "%.1f de %.1f MB", double(got) / 1048576.0, double(rel.size) / 1048576.0);
-                for (char* c = size; *c; ++c) if (*c == '.') *c = ',';
-                ImGui::Text("Baixando a versão %s", rel.version.c_str());
+                std::snprintf(size, sizeof size, gbarecomp::tr("%.1f de %.1f MB"), double(got) / 1048576.0, double(rel.size) / 1048576.0);
+                for (char* c = size; *c; ++c) if (*c == '.') *c = *gbarecomp::tr(",");
+                ImGui::Text(gbarecomp::tr("Baixando a versão %s"), rel.version.c_str());
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.28f, 0.48f, 0.82f, 1.0f));
                 ImGui::ProgressBar(rel.size ? float(double(got) / double(rel.size)) : 0.0f, ImVec2(width, 0.0f), size);
                 ImGui::PopStyleColor();
                 ImGui::Spacing();
-                if (page == Page::kDownloading && main_button("Cancelar")) open = false;
+                if (page == Page::kDownloading && main_button(gbarecomp::tr("Cancelar"))) open = false;
                 break;
             }
             case Page::kFailed:
-                ImGui::TextUnformatted(error);
+                gbarecomp::ui_text(gbarecomp::tr(error));
                 ImGui::Spacing();
-                if (main_button("Tentar de novo")) { if (again) begin_download(); else begin_check(); }
+                if (main_button(gbarecomp::tr("Tentar de novo"))) { if (again) begin_download(); else begin_check(); }
                 ImGui::SameLine();
-                if (ImGui::Button("Fechar")) open = false;
+                if (ImGui::Button(gbarecomp::tr("Fechar"))) open = false;
                 break;
             case Page::kClosed: break;
         }

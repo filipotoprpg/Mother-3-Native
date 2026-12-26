@@ -1,6 +1,7 @@
 // input_bindings.cpp — see input_bindings.h. [controls]
 
 #include "input_bindings.h"
+#include "ui_text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -205,12 +206,12 @@ const char* input_action_ini_key(int action) {
 const char* input_action_label(int action) {
     if (action >= 0 && action < kActGbaCount && g_presentation.gba_labels[action] &&
         g_presentation.gba_labels[action][0])
-        return g_presentation.gba_labels[action];
-    return action >= 0 && action < kActCount ? kActions[action].label : "";
+        return tr(g_presentation.gba_labels[action]);
+    return action >= 0 && action < kActCount ? tr(kActions[action].label) : "";
 }
 
 const char* input_action_button_name(int action) {
-    return action >= 0 && action < kActGbaCount ? kButtonNames[action] : "";
+    return action >= 0 && action < kActGbaCount ? tr(kButtonNames[action]) : "";
 }
 
 bool input_action_is_gba(int action) { return action >= 0 && action < kActGbaCount; }
@@ -380,17 +381,17 @@ std::string key_binding_display(const KeyBinding& k) {
     switch (k.scancode) {
         case SDL_SCANCODE_RETURN: return out + "Enter";
         case SDL_SCANCODE_ESCAPE: return out + "Esc";
-        case SDL_SCANCODE_SPACE: return out + "Espaço";
-        case SDL_SCANCODE_LSHIFT: return out + "Shift esquerdo";
-        case SDL_SCANCODE_RSHIFT: return out + "Shift direito";
-        case SDL_SCANCODE_LCTRL: return out + "Ctrl esquerdo";
-        case SDL_SCANCODE_RCTRL: return out + "Ctrl direito";
-        case SDL_SCANCODE_LALT: return out + "Alt esquerdo";
-        case SDL_SCANCODE_RALT: return out + "Alt direito";
-        case SDL_SCANCODE_UP: return out + "Seta para cima";
-        case SDL_SCANCODE_DOWN: return out + "Seta para baixo";
-        case SDL_SCANCODE_LEFT: return out + "Seta para a esquerda";
-        case SDL_SCANCODE_RIGHT: return out + "Seta para a direita";
+        case SDL_SCANCODE_SPACE: return out + tr("Espaço");
+        case SDL_SCANCODE_LSHIFT: return out + tr("Shift esquerdo");
+        case SDL_SCANCODE_RSHIFT: return out + tr("Shift direito");
+        case SDL_SCANCODE_LCTRL: return out + tr("Ctrl esquerdo");
+        case SDL_SCANCODE_RCTRL: return out + tr("Ctrl direito");
+        case SDL_SCANCODE_LALT: return out + tr("Alt esquerdo");
+        case SDL_SCANCODE_RALT: return out + tr("Alt direito");
+        case SDL_SCANCODE_UP: return out + tr("Seta para cima");
+        case SDL_SCANCODE_DOWN: return out + tr("Seta para baixo");
+        case SDL_SCANCODE_LEFT: return out + tr("Seta para a esquerda");
+        case SDL_SCANCODE_RIGHT: return out + tr("Seta para a direita");
         default: break;
     }
     // The label printed on the key in the active keyboard layout (ABNT2: the
@@ -403,11 +404,11 @@ std::string key_binding_display(const KeyBinding& k) {
         if (kc > 0x20 && kc != 0x7F && kc <= 0xFF && !(kc & SDLK_SCANCODE_MASK)) {
             // Lone accent marks are tiny glyphs: name them (ABNT2 dead keys).
             switch (kc) {
-                case 0xB4: return out + "Acento agudo";
-                case 0xA8: return out + "Trema";
-                case 0x60: return out + "Crase";
-                case 0x7E: return out + "Til";
-                case 0x5E: return out + "Circunflexo";
+                case 0xB4: return out + tr("Acento agudo");
+                case 0xA8: return out + tr("Trema");
+                case 0x60: return out + tr("Crase");
+                case 0x7E: return out + tr("Til");
+                case 0x5E: return out + tr("Circunflexo");
                 default: break;
             }
             unsigned cp = static_cast<unsigned>(kc);
@@ -426,7 +427,7 @@ std::string key_binding_display(const KeyBinding& k) {
     const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(k.scancode));
     if (!n || !*n) {
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "Tecla %d", k.scancode);
+        std::snprintf(buf, sizeof(buf), tr("Tecla %d"), k.scancode);
         return out + buf;
     }
     std::string name = n;
@@ -453,18 +454,18 @@ std::string pad_binding_display(int code, int style) {
         const bool pos = (enc & 1) != 0;
         switch (axis) {
             case SDL_CONTROLLER_AXIS_LEFTX:
-                return pos ? "Analógico esq. para a direita" : "Analógico esq. para a esquerda";
+                return pos ? tr("Analógico esq. para a direita") : tr("Analógico esq. para a esquerda");
             case SDL_CONTROLLER_AXIS_LEFTY:
-                return pos ? "Analógico esq. para baixo" : "Analógico esq. para cima";
+                return pos ? tr("Analógico esq. para baixo") : tr("Analógico esq. para cima");
             case SDL_CONTROLLER_AXIS_RIGHTX:
-                return pos ? "Analógico dir. para a direita" : "Analógico dir. para a esquerda";
+                return pos ? tr("Analógico dir. para a direita") : tr("Analógico dir. para a esquerda");
             case SDL_CONTROLLER_AXIS_RIGHTY:
-                return pos ? "Analógico dir. para baixo" : "Analógico dir. para cima";
+                return pos ? tr("Analógico dir. para baixo") : tr("Analógico dir. para cima");
             case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
                 return nin ? "ZL" : ps ? "L2" : "LT";
             case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
                 return nin ? "ZR" : ps ? "R2" : "RT";
-            default: return "Eixo ?";
+            default: return tr("Eixo ?");
         }
     }
     switch (code) {
@@ -475,27 +476,27 @@ std::string pad_binding_display(int code, int style) {
         case SDL_CONTROLLER_BUTTON_BACK:
             return nin ? "-" : ps ? "Share/Create" : xb ? "View" : "Back";
         case SDL_CONTROLLER_BUTTON_GUIDE:
-            return nin ? "Home" : ps ? "Botão PS" : xb ? "Botão Xbox" : "Guide";
+            return nin ? "Home" : ps ? tr("Botão PS") : xb ? tr("Botão Xbox") : "Guide";
         case SDL_CONTROLLER_BUTTON_START:
             return nin ? "+" : ps ? "Options" : xb ? "Menu" : "Start";
         case SDL_CONTROLLER_BUTTON_LEFTSTICK: return xb ? "LS" : "L3";
         case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return xb ? "RS" : "R3";
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return nin ? "L" : ps ? "L1" : "LB";
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return nin ? "R" : ps ? "R1" : "RB";
-        case SDL_CONTROLLER_BUTTON_DPAD_UP: return "Direcional para cima";
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "Direcional para baixo";
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "Direcional para a esquerda";
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "Direcional para a direita";
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: return tr("Direcional para cima");
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return tr("Direcional para baixo");
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return tr("Direcional para a esquerda");
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return tr("Direcional para a direita");
         case SDL_CONTROLLER_BUTTON_MISC1:
-            return nin ? "Captura" : ps ? "Microfone" : xb ? "Compartilhar" : "Misc";
-        case SDL_CONTROLLER_BUTTON_PADDLE1: return "Traseiro 1";
-        case SDL_CONTROLLER_BUTTON_PADDLE2: return "Traseiro 2";
-        case SDL_CONTROLLER_BUTTON_PADDLE3: return "Traseiro 3";
-        case SDL_CONTROLLER_BUTTON_PADDLE4: return "Traseiro 4";
+            return nin ? tr("Captura") : ps ? tr("Microfone") : xb ? tr("Compartilhar") : "Misc";
+        case SDL_CONTROLLER_BUTTON_PADDLE1: return tr("Traseiro 1");
+        case SDL_CONTROLLER_BUTTON_PADDLE2: return tr("Traseiro 2");
+        case SDL_CONTROLLER_BUTTON_PADDLE3: return tr("Traseiro 3");
+        case SDL_CONTROLLER_BUTTON_PADDLE4: return tr("Traseiro 4");
         case SDL_CONTROLLER_BUTTON_TOUCHPAD: return "Touchpad";
         default: {
             char buf[32];
-            std::snprintf(buf, sizeof(buf), "Botão %d", code);
+            std::snprintf(buf, sizeof(buf), tr("Botão %d"), code);
             return buf;
         }
     }

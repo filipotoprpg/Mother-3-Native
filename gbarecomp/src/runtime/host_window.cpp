@@ -50,6 +50,7 @@ float g_host_right_stick_y = 0.0f;
 // crackle fixed on NES. IMPL is defined in exactly this one translation unit.
 #define RECOMP_AUDIO_DRC_IMPL
 #include "recomp_audio_drc.h"
+#include "ui_text.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -3188,7 +3189,7 @@ bool HostWindow::controller_connected() const {
 std::string HostWindow::controller_name() const {
     if (!controller_connected()) return {};
     const char* n = SDL_GameControllerName(static_cast<const Backend*>(impl_)->controller);
-    return n ? n : "Controle";
+    return n ? n : tr("Controle");
 }
 
 int HostWindow::controller_style() const {
@@ -3206,7 +3207,7 @@ std::vector<HostWindow::ControllerEntry> HostWindow::controllers() const {
         if (!p) return;
         ControllerEntry e;
         e.id = pad_instance(p);
-        e.name = SDL_GameControllerName(p) ? SDL_GameControllerName(p) : "Controle";
+        e.name = SDL_GameControllerName(p) ? SDL_GameControllerName(p) : tr("Controle");
         e.active = active;
         out.push_back(e);
     };
@@ -3944,7 +3945,7 @@ bool HostWindow::load_ui_font(const char* ttf_path, float pixel_size) {
     return true;
 }
 
-bool HostWindow::load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph) {
+bool HostWindow::load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph, const std::string& characters, float scale) {
     if (!open_ || !impl_ || pixel_em <= 0 || !glyph) return false;
     auto* b = static_cast<Backend*>(impl_);
     if (!b->runtime_imgui_ready) return false;
@@ -3953,9 +3954,9 @@ bool HostWindow::load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph) {
     ImGui::SetCurrentContext(b->runtime_imgui_context);
     ImGuiIO& io = ImGui::GetIO();
     // screen pixels per font pixel: 1.5 per UI scale step (the user: 2x
-    // read too big, 1x too small at 1080p), or GBARECOMP_UI_FONT_SCALE
-    // (1, 1.5, 2, ...)
-    float want = 1.5f * std::max(1.0f, std::round(b->ui_scale));
+    // read too big, 1x too small at 1080p; a game may ask for another), or
+    // GBARECOMP_UI_FONT_SCALE (1, 1.5, 2, ...)
+    float want = scale * std::max(1.0f, std::round(b->ui_scale));
     if (const char* e = std::getenv("GBARECOMP_UI_FONT_SCALE"); e && std::atof(e) > 0.0)
         want = std::clamp(static_cast<float>(std::atof(e)), 1.0f, 4.0f);
     const int mult = std::max(1, static_cast<int>(std::floor(want + 1e-3f)));   // on the atlas
@@ -4003,6 +4004,18 @@ bool HostWindow::load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph) {
     for (unsigned cp = 0xA0; cp <= 0xFF; ++cp) add(cp);
     add(0x2014);   // em dash
     add(0x2022);   // bullet
+    {
+        std::vector<unsigned> more;
+        for (const char *p = characters.c_str(), *end = p + characters.size(); p < end;) {
+            unsigned cp = 0;
+            p += ImTextCharFromUtf8(&cp, p, end);
+            if (cp > 0xFF && cp != 0x2014 && cp != 0x2022 && cp <= 0xFFFF) more.push_back(cp);
+        }
+        std::sort(more.begin(), more.end());
+        more.erase(std::unique(more.begin(), more.end()), more.end());
+        for (const unsigned cp : more) add(cp);
+        std::fprintf(stderr, "host_window: %zu further characters asked for\n", more.size());
+    }
     // PlayStation button symbols, drawn into the atlas (see above). Its last
     // Build() also packs the glyphs.
     if (!add_symbol_glyphs(io.Fonts, font, mult)) return reject("atlas build failed");

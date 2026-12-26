@@ -69,6 +69,11 @@ extern RuntimeBusReadOverride g_runtime_bus_read_override;
 typedef int (*RuntimeRamDispatchHook)(uint32_t pc, int thumb);
 extern RuntimeRamDispatchHook g_runtime_ram_dispatch_hook;
 
+// One executable for several ROMs of one game (its languages): the generated
+// dispatch table marks each entry with the bits of the ROMs it belongs to
+// (0: all), and this picks the ROM that runs, before run_game. Default 1.
+extern "C" void runtime_set_dispatch_language(uint8_t bit);
+
 // Byte-selected overlay slots. A game that copies one of several ROM routines
 // into the same RAM range (an overlay slot) can link one recompilation per
 // routine, each generated at the RAM addresses from its source bytes with its

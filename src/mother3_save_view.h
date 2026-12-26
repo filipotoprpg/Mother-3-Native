@@ -119,7 +119,7 @@ std::uint64_t save_view_presented_frames();
 // for it deterministically.
 bool save_view_list_faded();
 
-// RunOptions::present_filter for the PT-BR ROM (330c62de...), null otherwise or
+// RunOptions::present_filter for the game in any of its languages, null otherwise or
 // when MOTHER3_SAVE_VIEW=0. MOTHER3_SAVE_VIEW_FAKE=1 installs a test source:
 // 99 rows over the native 2 (05/12/37/AUTO repeat 01/02, the rest empty).
 gbarecomp::PresentFilterFn save_view_filter(const char* builtin_sha1);

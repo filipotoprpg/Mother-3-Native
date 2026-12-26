@@ -2,8 +2,12 @@
 //
 // Asks for two files only, the player's own: the Japanese ROM and the GBA BIOS.
 // Everything else travels inside (payload.xz, tools/installer/pack.py): the
-// game, its DLLs, the images, the settings, and the Portuguese patch (UPS),
-// which is applied to the ROM here. Neither the ROM nor the BIOS is inside.
+// game, its DLLs, the images, the settings, and the Portuguese and English
+// patches (UPS), which are applied to the ROM here: the installed game has the
+// three languages. Neither the ROM nor the BIOS is inside.
+//
+// "Language" in the bar is the language of this window and of the game it
+// installs: an earlier installation's, or that of Windows, until it is chosen.
 //
 // The folder it makes is the game's own layout. Everything is prepared in a
 // hidden folder beside it and moved into place only when complete and checked,
@@ -12,7 +16,7 @@
 // (*.sav, *.slots) and the player's settings.
 //
 // Options (tests and unattended use): --rom F --bios F --dir D fill the
-// fields; --no-shortcut; --shortcut-dir D puts the shortcut there; --dpi N;
+// fields; --lang pt|en|ja; --no-shortcut; --shortcut-dir D puts the shortcut there; --dpi N;
 // --quiet installs without a window (exit code 0 = ok, the message goes to
 // stderr).
 //
@@ -60,13 +64,41 @@ using std::wstring;
 
 namespace {
 
-constexpr const char* kRomJp = "4f0f493e12c2a8c61b2d809af03f7abf87a85776";    // Mother 3 (Japan)
-constexpr const char* kRomPt = "330c62deaf9d285ce316e13a65feb784cec9030f";    // the same + the PT-BR patch
+enum Language { kPt, kEn, kJa, kLanguages };
+struct Rom { const wchar_t* path; const char *sha1, *key; const wchar_t* name; };   // key, name: as the game has them (src/mother3_language.cpp)
+constexpr Rom kRoms[kLanguages] = {
+    {L"variants\\mother3ptbr\\roms\\mother3_ptbr.gba", "330c62deaf9d285ce316e13a65feb784cec9030f", "pt", L"Português"},   // + the PT-BR patch
+    {L"variants\\mother3en\\roms\\mother3_en.gba", "306fb8874533b0fd0796208faa8bed2db4ae77fb", "en", L"English"},          // + the English patch, v1.3
+    {L"variants\\mother3\\roms\\mother3_jpn.gba", "4f0f493e12c2a8c61b2d809af03f7abf87a85776", "ja", L"日本語"},           // Mother 3 (Japan)
+};
 constexpr const char* kBios = "300c20df6731a33952ded8c436f7f186d25d3492";     // GBA BIOS
 constexpr std::size_t kRomSize = 32u << 20, kBiosSize = 16384;
 constexpr const wchar_t* kExe = L"MOTHER 3.exe";
-constexpr const wchar_t* kRomPath = L"variants\\mother3ptbr\\roms\\mother3_ptbr.gba";
 constexpr const wchar_t* kBiosPath = L"gbarecomp\\bios\\gba_bios.bin";
+
+// ---- the texts ---------------------------------------------------------------
+
+struct T { const wchar_t *pt = L"", *en = L"", *ja = L""; };
+std::atomic<int> language{kPt};
+const wchar_t* tr(const T& t) { return language == kPt ? t.pt : language == kEn ? t.en : t.ja; }
+
+// {0} and {1} in a text.
+wstring fill(const T& t, std::initializer_list<wstring> with) {
+    wstring s = tr(t);
+    int i = 0;
+    for (const wstring& w : with) {
+        const wstring mark = L"{" + std::to_wstring(i++) + L"}";
+        if (const std::size_t at = s.find(mark); at != wstring::npos) s.replace(at, mark.size(), w);
+    }
+    return s;
+}
+
+constexpr T kIncomplete{L"O instalador está incompleto. Baixe ou copie o arquivo de novo.", L"The installer is incomplete. Download or copy the file again.",
+                        L"インストーラーが不完全です。もう一度ダウンロードするか、コピーしてください。"};
+constexpr T kDamaged{L"O instalador está danificado. Baixe ou copie o arquivo de novo.", L"The installer is damaged. Download or copy the file again.",
+                     L"インストーラーが壊れています。もう一度ダウンロードするか、コピーしてください。"};
+constexpr T kNoMemory{L"Faltou memória. Feche outros programas e tente de novo.", L"Not enough memory. Close other programs and try again.",
+                      L"メモリが足りません。ほかのプログラムを終了して、もう一度お試しください。"};
 
 // ---- small helpers -----------------------------------------------------------
 
@@ -180,29 +212,37 @@ bool read_file(const wstring& p, Bytes* out, std::uint64_t limit) {
 }
 
 bool updating = false;   // --update
-const wchar_t* elsewhere() { return updating ? L" e tente de novo." : L" ou escolha outra pasta."; }
 
 struct Failure { wstring text; };
 struct Cancelled {};
 
-[[noreturn]] void fail(const wstring& t) { throw Failure{t}; }
+[[noreturn]] void fail(const T& t, std::initializer_list<wstring> with = {}) { throw Failure{fill(t, with)}; }
 
 [[noreturn]] void fail_write(const wstring& file, DWORD err) {
     if (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)
-        fail(wstring(L"Acabou o espaço no disco. Libere espaço") + elsewhere());
+        fail(updating ? T{L"Acabou o espaço no disco. Libere espaço e tente de novo.", L"The disk is full. Free up some space and try again.",
+                          L"ディスクの空き容量がなくなりました。空き容量を増やして、もう一度お試しください。"}
+                      : T{L"Acabou o espaço no disco. Libere espaço ou escolha outra pasta.", L"The disk is full. Free up some space or choose another folder.",
+                          L"ディスクの空き容量がなくなりました。空き容量を増やすか、別のフォルダを選んでください。"});
     if (err == ERROR_SHARING_VIOLATION || err == ERROR_USER_MAPPED_FILE || err == ERROR_LOCK_VIOLATION)
-        fail(L"O arquivo \"" + leaf(file) + L"\" está em uso. Feche o jogo e tente de novo.");
+        fail(T{L"O arquivo \"{0}\" está em uso. Feche o jogo e tente de novo.", L"The file \"{0}\" is in use. Close the game and try again.",
+               L"ファイル「{0}」は使用中です。ゲームを終了して、もう一度お試しください。"}, {leaf(file)});
     if (err == ERROR_ACCESS_DENIED || err == ERROR_WRITE_PROTECT)
-        fail(L"O Windows não deixou gravar \"" + leaf(file) + L"\". Se o jogo estiver aberto, feche-o" +
-             (updating ? L" e tente de novo." : L". Se não, escolha outra pasta."));
-    fail(L"Não foi possível gravar \"" + leaf(file) + L"\" (erro " + std::to_wstring(err) + L" do Windows).");
+        fail(updating ? T{L"O Windows não deixou gravar \"{0}\". Se o jogo estiver aberto, feche-o e tente de novo.",
+                          L"Windows did not allow \"{0}\" to be written. If the game is open, close it and try again.",
+                          L"「{0}」を書き込めませんでした。ゲームが開いている場合は、終了してもう一度お試しください。"}
+                      : T{L"O Windows não deixou gravar \"{0}\". Se o jogo estiver aberto, feche-o. Se não, escolha outra pasta.",
+                          L"Windows did not allow \"{0}\" to be written. If the game is open, close it. If not, choose another folder.",
+                          L"「{0}」を書き込めませんでした。ゲームが開いている場合は終了してください。開いていない場合は、別のフォルダを選んでください。"}, {leaf(file)});
+    fail(T{L"Não foi possível gravar \"{0}\" (erro {1} do Windows).", L"Could not write \"{0}\" (Windows error {1}).",
+           L"「{0}」を書き込めませんでした（Windowsエラー {1}）。"}, {leaf(file), std::to_wstring(err)});
 }
 
 // ---- the package inside this program -----------------------------------------
 // payload.xz: "M3P1", u32 count, then per file: u8 kind, u16 path length, path
 // (UTF-8), u64 size, 20 bytes of SHA-1; then the files' bytes in that order.
 // kind 0: a file of the game; 1: settings, kept if the player already has
-// them; 2: the UPS patch, never written to disk.
+// them; 2: a UPS patch ("pt.ups", "en.ups"), never written to disk.
 
 struct Entry { int kind; wstring path; std::uint64_t size; std::string sha; };
 
@@ -213,7 +253,7 @@ struct Unpacker {
     Unpacker() {
         HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_PAYLOAD), RT_RCDATA);
         HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
-        if (!g || lzma_stream_decoder(&s, 256u << 20, 0) != LZMA_OK) fail(L"O instalador está incompleto. Baixe ou copie o arquivo de novo.");
+        if (!g || lzma_stream_decoder(&s, 256u << 20, 0) != LZMA_OK) fail(kIncomplete);
         s.next_in = static_cast<const std::uint8_t*>(LockResource(g));
         s.avail_in = total = SizeofResource(nullptr, r);
     }
@@ -222,11 +262,11 @@ struct Unpacker {
         s.next_out = static_cast<std::uint8_t*>(to);
         s.avail_out = n;
         while (s.avail_out) {
-            if (done) fail(L"O instalador está incompleto. Baixe ou copie o arquivo de novo.");
+            if (done) fail(kIncomplete);
             const lzma_ret r = lzma_code(&s, s.avail_in ? LZMA_RUN : LZMA_FINISH);
             if (r == LZMA_STREAM_END) done = true;
-            else if (r == LZMA_MEM_ERROR || r == LZMA_MEMLIMIT_ERROR) fail(L"Faltou memória. Feche outros programas e tente de novo.");
-            else if (r != LZMA_OK) fail(L"O instalador está danificado. Baixe ou copie o arquivo de novo.");
+            else if (r == LZMA_MEM_ERROR || r == LZMA_MEMLIMIT_ERROR) fail(kNoMemory);
+            else if (r != LZMA_OK) fail(kDamaged);
         }
     }
     double part() const { return total ? 1.0 - double(s.avail_in) / double(total) : 1.0; }
@@ -235,7 +275,7 @@ struct Unpacker {
         std::uint32_t n = 0;
         read(magic, 4);
         read(&n, 4);
-        if (std::memcmp(magic, "M3P1", 4) != 0 || n > 1000) fail(L"O instalador está danificado. Baixe ou copie o arquivo de novo.");
+        if (std::memcmp(magic, "M3P1", 4) != 0 || n > 1000) fail(kDamaged);
         std::vector<Entry> v(n);
         for (Entry& e : v) {
             std::uint8_t kind = 0, sha[20];
@@ -257,11 +297,12 @@ struct Unpacker {
     }
 };
 
-// UPS (byuu): the patch XORs the runs that differ.
+// UPS (byuu): the patch XORs the runs that differ. Applied to the patched ROM
+// it gives the original back (the three ROMs have the same size).
 Bytes apply_ups(const Bytes& src, const Bytes& ups) {
     std::size_t p = 4;
     const std::size_t end = ups.size() >= 16 ? ups.size() - 12 : 0;
-    auto bad = [] { fail(L"O instalador está danificado. Baixe ou copie o arquivo de novo."); };
+    auto bad = [] { fail(kDamaged); };
     if (!end || std::memcmp(ups.data(), "UPS1", 4) != 0) bad();
     auto num = [&]() -> std::uint64_t {
         std::uint64_t r = 0, s = 1;
@@ -295,9 +336,11 @@ Bytes apply_ups(const Bytes& src, const Bytes& ups) {
 // ---- the two files the player gives --------------------------------------------
 
 struct Pick {
-    wstring path, note;   // note: what the field shows under its title
+    wstring path, name;   // name + note: what the field shows under its title
+    T note;
     Bytes data;
     bool ok = false, bad = false;
+    wstring said() const { return name + tr(note); }
 };
 
 bool packed_archive(const Bytes& d) {
@@ -311,29 +354,39 @@ void check(Pick* k, bool rom, const wstring& path) {
     k->bad = true;
     Bytes d;
     if (!read_file(path, &d, 512u << 20)) {
-        k->note = exists(path) ? L"Não foi possível ler esse arquivo." : L"Esse arquivo não existe.";
+        k->note = exists(path) ? T{L"Não foi possível ler esse arquivo.", L"This file could not be read.", L"このファイルを読み込めませんでした。"}
+                               : T{L"Esse arquivo não existe.", L"This file does not exist.", L"このファイルは存在しません。"};
         return;
     }
     if (packed_archive(d)) {
-        k->note = rom ? L"Está compactado. Extraia e escolha o arquivo .gba." : L"Está compactado. Extraia e escolha o arquivo .bin.";
+        k->note = rom ? T{L"Está compactado. Extraia e escolha o arquivo .gba.", L"Compressed file. Extract it and choose the .gba file.",
+                          L"圧縮されています。展開後の .gba を選んでください。"}
+                      : T{L"Está compactado. Extraia e escolha o arquivo .bin.", L"Compressed file. Extract it and choose the .bin file.",
+                          L"圧縮されています。展開後の .bin を選んでください。"};
         return;
     }
     const std::string h = sha1(d.data(), d.size());
     if (rom) {
-        if (h == kRomJp || h == kRomPt) {
-            k->ok = true;
-            k->note = leaf(path) + (h == kRomPt ? L" (já está em português)" : L"");
+        for (const Rom& r : kRoms) k->ok = k->ok || h == r.sha1;
+        if (k->ok) {
+            k->name = leaf(path);
+            if (h == kRoms[kPt].sha1) k->note = T{L" (já está em português)", L" (already in Portuguese)", L"（ポルトガル語版）"};
+            if (h == kRoms[kEn].sha1) k->note = T{L" (já está em inglês)", L" (already in English)", L"（英語版）"};
         } else if (d.size() >= 0xB0 && !std::memcmp(d.data() + 0xAC, "A3UJ", 4)) {
-            k->note = L"ROM modificada ou incompleta. Use a japonesa original.";
+            k->note = T{L"ROM modificada ou incompleta. Use a japonesa original.", L"Modified or incomplete ROM. Use the original Japanese one.",
+                        L"このROMは改造されているか、不完全です。"};
         } else {
-            k->note = L"Esse arquivo não é a ROM japonesa do MOTHER 3.";
+            k->note = T{L"Esse arquivo não é a ROM japonesa do MOTHER 3.", L"This file is not the Japanese MOTHER 3 ROM.",
+                        L"このファイルは MOTHER 3 のROMではありません。"};
         }
     } else if (h == kBios) {
         k->ok = true;
-        k->note = leaf(path);
+        k->name = leaf(path);
     } else {
-        k->note = d.size() == kBiosSize ? L"Essa não é a BIOS original do Game Boy Advance."
-                                        : L"Esse arquivo não é a BIOS do Game Boy Advance.";
+        k->note = d.size() == kBiosSize ? T{L"Essa não é a BIOS original do Game Boy Advance.", L"This is not the original Game Boy Advance BIOS.",
+                                            L"正規のゲームボーイアドバンスBIOSではありません。"}
+                                        : T{L"Esse arquivo não é a BIOS do Game Boy Advance.", L"This file is not the Game Boy Advance BIOS.",
+                                            L"ゲームボーイアドバンスのBIOSではありません。"};
     }
     if (k->ok) {
         k->bad = false;
@@ -342,6 +395,11 @@ void check(Pick* k, bool rom, const wstring& path) {
 }
 
 // ---- installing ----------------------------------------------------------------
+
+constexpr T kPreparing{L"Preparando", L"Preparing", L"準備しています"}, kCopying{L"Copiando o jogo", L"Copying the game", L"ゲームをコピーしています"},
+    kPatching{L"Preparando os idiomas", L"Preparing the languages", L"各言語を準備しています"},
+    kChecking{L"Conferindo os arquivos", L"Checking the files", L"ファイルを確認しています"}, kFinishing{L"Finalizando", L"Finishing", L"仕上げています"},
+    kReady{L"Pronto", L"Done", L"完了"};
 
 struct Job {
     wstring dir, shortcut_dir;   // shortcut_dir empty: the desktop
@@ -430,36 +488,96 @@ void put_shortcut(const Job& j) {
     }
 }
 
+// The game's language in its settings (config.ini), as the game writes it.
+std::string setting_of(const Bytes& d) {
+    std::string s(d.begin(), d.end()), section;
+    for (std::size_t i = 0; i < s.size();) {
+        const std::size_t e = std::min(s.find('\n', i), s.size());
+        std::string line = s.substr(i, e - i);
+        line.erase(std::remove_if(line.begin(), line.end(), [](unsigned char c) { return c <= ' '; }), line.end());
+        if (!line.empty() && line[0] == '[') section = line;
+        if (section == "[Enhancements]" && line.rfind("language=", 0) == 0) return line.substr(9);
+        i = e + 1;
+    }
+    return {};
+}
+
+int language_in(const wstring& dir) {   // -1: no installation there; Portuguese was the only one before there was a choice
+    Bytes d;
+    if (!exists(dir + L"\\" + kRoms[kPt].path) || !read_file(dir + L"\\config.ini", &d, 1u << 20)) return -1;
+    const std::string v = setting_of(d);
+    for (int i = 0; i < kLanguages; ++i)
+        if (v == kRoms[i].key) return i;
+    return kPt;
+}
+
+void set_language(Job& j, const wstring& tmp) {
+    const wstring p = j.dir + L"\\config.ini";
+    Bytes d;
+    if (!read_file(p, &d, 1u << 20) || setting_of(d) == kRoms[language].key) return;
+    std::string s(d.begin(), d.end()), out, section;
+    const std::string nl = s.find("\r\n") != std::string::npos ? "\r\n" : "\n", mine = std::string("language = ") + kRoms[language].key + nl;
+    bool put = false;
+    for (std::size_t i = 0; i < s.size();) {
+        const std::size_t e = std::min(s.find('\n', i), s.size() - 1) + 1;
+        const std::string line = s.substr(i, e - i);
+        const std::size_t at = line.find_first_not_of(" \t");
+        i = e;
+        if (section == "[Enhancements]" && at != std::string::npos && line.compare(at, 8, "language") == 0 &&
+            line.find_first_not_of(" \t", at + 8) == line.find('=')) continue;   // (the old one)
+        out += line;
+        if (at != std::string::npos && line[at] == '[') {
+            section = line.substr(at, line.find(']') + 1 - at);
+            if (section == "[Enhancements]" && !put) {
+                if (out.back() != '\n') out += nl;
+                out += mine;
+                put = true;
+            }
+        }
+    }
+    if (!put) out += (out.empty() || out.back() == '\n' ? "" : nl) + "[Enhancements]" + nl + mine;
+    write_bytes(j, tmp + L"\\language.ini", reinterpret_cast<const std::uint8_t*>(out.data()), out.size());
+    MoveFileExW(longp(tmp + L"\\language.ini").c_str(), longp(p).c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
 // Throws Failure or Cancelled. Nothing in j.dir changes before the last step.
 void install(Job& j, const Pick& rom, const Pick& bios) {
     const wstring dir = j.dir, tmp = dir + L"\\.instalando";
     const bool had_dir = is_dir(dir);
-    if (!make_dirs(dir)) fail(L"Não foi possível criar a pasta \"" + dir + L"\". Escolha outra.");
+    if (!make_dirs(dir)) fail(T{L"Não foi possível criar a pasta \"{0}\". Escolha outra.", L"The folder \"{0}\" could not be created. Choose another one.",
+                                L"フォルダ「{0}」を作成できませんでした。別のフォルダを選んでください。"}, {dir});
     remove_tree(tmp);
     struct Clean {
         wstring tmp, dir; bool had;
         ~Clean() { remove_tree(tmp); if (!had) RemoveDirectoryW(longp(dir).c_str()); }   // (only when empty)
     } clean{tmp, dir, had_dir};
 
-    j.progress(0.0, L"Preparando");
+    j.progress(0.0, tr(kPreparing));
     Unpacker u;
     std::vector<Entry> files = u.index();
-    std::uint64_t need = kRomSize + kBiosSize + (8u << 20);
+    std::uint64_t need = kLanguages * std::uint64_t(kRomSize) + kBiosSize + (8u << 20);
     for (const Entry& e : files) need += e.kind == 2 ? 0 : e.size;
     ULARGE_INTEGER room{};
     if (GetDiskFreeSpaceExW(dir.c_str(), &room, nullptr, nullptr) && room.QuadPart < need)
-        fail(L"São precisos " + std::to_wstring((need >> 20) + 1) + L" MB livres no disco, e só há " +
-             std::to_wstring(room.QuadPart >> 20) + L" MB. Libere espaço" + elsewhere());
-    if (!make_dirs(tmp)) fail(L"O Windows não deixou gravar em \"" + dir + L"\". Escolha outra pasta.");
+        fail(updating ? T{L"São precisos {0} MB livres no disco, e só há {1} MB. Libere espaço e tente de novo.",
+                          L"{0} MB of free disk space are needed, and there are only {1} MB. Free up some space and try again.",
+                          L"ディスクに {0} MB の空き容量が必要ですが、{1} MB しかありません。空き容量を増やして、もう一度お試しください。"}
+                      : T{L"São precisos {0} MB livres no disco, e só há {1} MB. Libere espaço ou escolha outra pasta.",
+                          L"{0} MB of free disk space are needed, and there are only {1} MB. Free up some space or choose another folder.",
+                          L"ディスクに {0} MB の空き容量が必要ですが、{1} MB しかありません。空き容量を増やすか、別のフォルダを選んでください。"},
+             {std::to_wstring((need >> 20) + 1), std::to_wstring(room.QuadPart >> 20)});
+    if (!make_dirs(tmp)) fail(T{L"O Windows não deixou gravar em \"{0}\". Escolha outra pasta.", L"Windows did not allow writing to \"{0}\". Choose another folder.",
+                                L"「{0}」に書き込めませんでした。別のフォルダを選んでください。"}, {dir});
     SetFileAttributesW(longp(tmp).c_str(), FILE_ATTRIBUTE_HIDDEN);
 
     // 1. the package
-    Bytes ups;
+    Bytes ups[2];   // kPt, kEn
     for (const Entry& e : files) {
-        if (e.path.find(L"..") != wstring::npos || e.path.find(L':') != wstring::npos) fail(L"O instalador está danificado. Baixe ou copie o arquivo de novo.");
+        if (e.path.find(L"..") != wstring::npos || e.path.find(L':') != wstring::npos) fail(kDamaged);
         if (e.kind == 2) {
-            ups.resize(std::size_t(e.size));
-            u.read(ups.data(), ups.size());
+            Bytes& p = ups[e.path == L"en.ups" ? kEn : kPt];
+            p.resize(std::size_t(e.size));
+            u.read(p.data(), p.size());
             continue;
         }
         std::uint64_t left = e.size;
@@ -467,27 +585,31 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
             *n = std::size_t(std::min<std::uint64_t>(*n, left));
             u.read(b, *n);
             left -= *n;
-            j.progress(0.60 * u.part(), L"Copiando o jogo");
+            j.progress(0.50 * u.part(), tr(kCopying));
             return left > 0;
         });
     }
 
-    // 2. the ROM in Portuguese, the BIOS, and where they are
-    j.progress(0.62, L"Aplicando a tradução");
-    const Bytes* game = &rom.data;
-    Bytes patched;
-    if (sha1(rom.data.data(), rom.data.size()) != kRomPt) {
-        patched = apply_ups(rom.data, ups);
-        game = &patched;
+    // 2. the ROM of each language, the BIOS, and where they are (rom.cfg: the
+    // Portuguese one, which the saves are beside in the three)
+    j.progress(0.52, tr(kPatching));
+    const std::string given = sha1(rom.data.data(), rom.data.size());
+    Bytes original;
+    for (const int l : {kPt, kEn})
+        if (given == kRoms[l].sha1) original = apply_ups(rom.data, ups[l]);   // (an installation from before the three)
+    const Bytes& jp = original.empty() ? rom.data : original;
+    for (const int l : {kJa, kPt, kEn}) {
+        const Bytes made = l == kJa ? Bytes() : apply_ups(jp, ups[l]);
+        const Bytes& game = l == kJa ? jp : made;
+        if (game.size() != kRomSize || sha1(game.data(), game.size()) != kRoms[l].sha1)
+            fail(T{L"A tradução não pôde ser aplicada a essa ROM.", L"The translation could not be applied to this ROM.", L"このROMに翻訳を適用できませんでした。"});
+        write_bytes(j, tmp + L"\\" + kRoms[l].path, game.data(), game.size());
+        files.push_back({0, kRoms[l].path, kRomSize, kRoms[l].sha1});
+        j.progress(l == kJa ? 0.60 : l == kPt ? 0.68 : 0.75, tr(kPatching));
     }
-    if (game->size() != kRomSize || sha1(game->data(), game->size()) != kRomPt)
-        fail(L"A tradução não pôde ser aplicada a essa ROM.");
-    j.progress(0.70, L"Aplicando a tradução");
-    write_bytes(j, tmp + L"\\" + kRomPath, game->data(), game->size());
     write_bytes(j, tmp + L"\\" + kBiosPath, bios.data.data(), bios.data.size());
-    files.push_back({0, kRomPath, kRomSize, kRomPt});
     files.push_back({0, kBiosPath, kBiosSize, kBios});
-    for (const auto& c : {std::make_pair(L"rom.cfg", kRomPath), std::make_pair(L"bios.cfg", kBiosPath)}) {
+    for (const auto& c : {std::make_pair(L"rom.cfg", kRoms[kPt].path), std::make_pair(L"bios.cfg", kBiosPath)}) {
         const std::string t = utf8(dir + L"\\" + c.second) + "\r\n";
         const auto* d = reinterpret_cast<const std::uint8_t*>(t.data());
         write_bytes(j, tmp + L"\\" + c.first, d, t.size());
@@ -502,9 +624,11 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
         if (j.cancel) throw Cancelled{};
         Bytes d;
         if (!read_file(tmp + L"\\" + e.path, &d, 512u << 20) || d.size() != e.size || sha1(d.data(), d.size()) != e.sha)
-            fail(L"O arquivo \"" + leaf(e.path) + L"\" foi gravado com erro. O disco pode estar com problema, ou um antivírus o bloqueou.");
+            fail(T{L"O arquivo \"{0}\" foi gravado com erro. O disco pode estar com problema, ou um antivírus o bloqueou.",
+                   L"The file \"{0}\" was not written correctly. The disk may have a problem, or an antivirus blocked it.",
+                   L"ファイル「{0}」が正しく書き込まれませんでした。ディスクに問題があるか、ウイルス対策ソフトにブロックされた可能性があります。"}, {leaf(e.path)});
         seen += e.size;
-        j.progress(0.75 + 0.22 * double(seen) / double(all), L"Conferindo os arquivos");
+        j.progress(0.75 + 0.22 * double(seen) / double(all), tr(kChecking));
     }
 
     // 4. into place (a rename each, on the same disk); the game first: when it
@@ -512,7 +636,7 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
     for (int i = 0; j.game && i < 300 && WaitForSingleObject(j.game, 100) == WAIT_TIMEOUT; ++i)
         if (j.cancel) throw Cancelled{};
     if (j.cancel) throw Cancelled{};
-    j.progress(0.98, L"Finalizando");
+    j.progress(0.98, tr(kFinishing));
     std::stable_sort(files.begin(), files.end(), [](const Entry& a, const Entry& b) { return (a.path == kExe) > (b.path == kExe); });
     for (const Entry& e : files) {
         if (e.kind == 2) continue;
@@ -522,8 +646,9 @@ void install(Job& j, const Pick& rom, const Pick& bios) {
         if (!MoveFileExW(longp(tmp + L"\\" + e.path).c_str(), longp(to).c_str(), MOVEFILE_REPLACE_EXISTING)) fail_write(to, GetLastError());
     }
     clean.had = true;
+    if (!updating) set_language(j, tmp);
     if (j.shortcut) put_shortcut(j);
-    j.progress(1.0, L"Pronto");
+    j.progress(1.0, tr(kReady));
 }
 
 wstring default_dir() {
@@ -531,7 +656,7 @@ wstring default_dir() {
     // when that root is closed to this account.
     wchar_t drive[8] = L"C:";
     GetEnvironmentVariableW(L"SystemDrive", drive, 8);
-    const wstring a = wstring(drive) + L"\\Jogos";
+    const wstring old = wstring(drive) + L"\\Jogos", a = language == kPt || exists(old + L"\\MOTHER 3\\" + kExe) ? old : wstring(drive) + L"\\Games";
     bool ok = is_dir(a);
     if (ok) {
         const wstring t = a + L"\\.m3teste";
@@ -544,7 +669,7 @@ wstring default_dir() {
     if (ok) return a + L"\\MOTHER 3";
     PWSTR p = nullptr;
     wstring r = wstring(drive) + L"\\MOTHER 3";
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &p)) && p) r = wstring(p) + L"\\Jogos\\MOTHER 3";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &p)) && p) r = wstring(p) + L"\\" + leaf(a) + L"\\MOTHER 3";
     CoTaskMemFree(p);
     return r;
 }
@@ -560,7 +685,7 @@ constexpr int kW = 720, kH = 560;
 constexpr UINT WM_APP_PROGRESS = WM_APP + 1, WM_APP_DONE = WM_APP + 2;
 
 enum Page { kChoose, kWorking, kDone, kFailed };
-enum Id { kNone, kPickRom, kPickBios, kChangeDir, kShortcut, kInstall, kPlay, kOpenDir, kBack, kMinimize, kClose };
+enum Id { kNone, kPickRom, kPickBios, kChangeDir, kShortcut, kInstall, kPlay, kOpenDir, kBack, kLanguage, kFirstLanguage, kMinimize = kFirstLanguage + kLanguages, kClose };
 
 struct Rgb { float r, g, b, a; };
 constexpr Rgb kInk{1, 1, 1, 1}, kSoft{.62f, .62f, .66f, 1}, kTitle{.5f, .5f, .5f, 1}, kWarn{1, .75f, .3f, 1},
@@ -582,7 +707,8 @@ struct Ui {
     Page page = kChoose;
     Pick rom, bios;
     wstring dir;
-    bool shortcut = true, close_after = false;
+    bool dir_given = false;   // chosen, not the default one
+    bool shortcut = true, close_after = false, menu = false;   // menu: "Language" is open
     Id hot = kNone, down = kNone, focus = kNone;
     bool show_focus = false;
     UINT dpi = 0;   // --dpi
@@ -724,14 +850,26 @@ struct Canvas {
         return L"...";
     }
     std::vector<wstring> wrap(const wstring& s, float room) {
+        // (Japanese has no spaces: a line ends anywhere but before one of `stay`,
+        // and a name in Latin letters stays whole; after a full stop when there is one)
+        static const wstring stay = L"。、」）・ーっゃゅょッャュョァィゥェォ";
+        const auto wide = [](wchar_t c) { return c >= 0x3000; };
+        const bool ja = std::any_of(s.begin(), s.end(), wide);
         std::vector<wstring> out(1);
+        const auto next = [&] {
+            const std::size_t dot = ja ? out.back().rfind(L'。') : wstring::npos;
+            wstring rest = dot == wstring::npos || dot < out.back().size() / 2 ? wstring() : out.back().substr(dot + 1);
+            out.back().resize(out.back().size() - rest.size());
+            out.push_back(std::move(rest));
+        };
         for (std::size_t i = 0; i < s.size();) {
-            std::size_t e = s.find(L' ', i);
-            e = e == wstring::npos ? s.size() : e + 1;
+            std::size_t e = ja ? i + 1 : s.find(L' ', i);
+            if (ja && !wide(s[i])) while (e < s.size() && !wide(s[e])) ++e;
+            if (!ja) e = e == wstring::npos ? s.size() : e + 1;
             const wstring word = s.substr(i, e - i);
-            if (!out.back().empty() && width(out.back() + word) > room) out.emplace_back();
+            if (!out.back().empty() && width(out.back() + word) > room && stay.find(word[0]) == wstring::npos) next();
             for (const wchar_t ch : word) {   // (a path longer than the line is cut)
-                if (width(out.back() + ch) > room) out.emplace_back();
+                if (width(out.back() + ch) > room && stay.find(ch) == wstring::npos) next();
                 out.back() += ch;
             }
             i = e;
@@ -756,14 +894,22 @@ struct Hit { Id id; Box r; };
 constexpr Box kAll{60.0f, 0.0f, 600.0f, float(kH)};   // the column everything is in
 Box card(int i) { return {kAll.x, 220.0f + 72.0f * float(i), kAll.w, 64.0f}; }
 
+constexpr T kShortcutText{L"Criar atalho na área de trabalho", L"Create a desktop shortcut", L"デスクトップにショートカットを作成"},
+    kInstallTitle{L"Instalar MOTHER 3", L"Install MOTHER 3", L"MOTHER 3 のインストール"}, kUpdateTitle{L"Atualizar MOTHER 3", L"Update MOTHER 3", L"MOTHER 3 の更新"};
+const Box kMenu{6.0f, kBarH, 150.0f, 12.0f + 26.0f * float(kLanguages)};
+Box menu_line(int i) { return {kMenu.x + 1.0f, kMenu.y + 6.0f + 26.0f * float(i), kMenu.w - 2.0f, 26.0f}; }
+
 std::vector<Hit> hits() {
     std::vector<Hit> v;
-    if (g.page == kChoose) {
+    if (g.page == kChoose) v.push_back({kLanguage, {6.0f, 0.0f, cv.width(L"Language") + 16.0f, kBarH}});
+    if (g.page == kChoose && g.menu) {   // (the open menu: only its lines answer)
+        for (int i = 0; i < kLanguages; ++i) v.push_back({Id(kFirstLanguage + i), menu_line(i)});
+    } else if (g.page == kChoose) {
         for (int i = 0; i < 3; ++i) {
             const Box c = card(i);
             v.push_back({i == 0 ? kPickRom : i == 1 ? kPickBios : kChangeDir, {c.x + c.w - 124.0f, c.y + 17.0f, 110.0f, kBarH}});
         }
-        v.push_back({kShortcut, {kAll.x, 441.0f, cv.width(L"Criar atalho na área de trabalho") + 32.0f, kLineH}});
+        v.push_back({kShortcut, {kAll.x, 441.0f, cv.width(tr(kShortcutText)) + 32.0f, kLineH}});
         v.push_back({kInstall, {230.0f, 478.0f, 260.0f, 38.0f}});
     } else if (g.page == kDone) {
         v.push_back({kPlay, {150.0f, 400.0f, 200.0f, 38.0f}});
@@ -784,8 +930,16 @@ bool enabled(Id id) { return id != kInstall || (g.rom.ok && g.bios.ok); }
 void draw() {
     const auto lit = [](Id id) { return enabled(id) && (g.hot == id || (g.show_focus && g.hot == kNone && g.focus == id)); };
     const auto pressed = [](Id id) { return g.down == id && g.hot == id; };
-    const std::vector<Hit> v = hits();
-    const auto place = [&](Id id) { return std::find_if(v.begin(), v.end(), [id](const Hit& h) { return h.id == id; })->r; };
+    const bool menu = g.menu && g.page == kChoose;
+    g.menu = false;   // (the page under the open menu has all its places)
+    std::vector<Hit> v = hits();
+    g.menu = menu;
+    if (menu)
+        for (const Hit& h : hits()) if (h.id >= kFirstLanguage && h.id < kMinimize) v.push_back(h);
+    const auto place = [&](Id id) {
+        const auto h = std::find_if(v.begin(), v.end(), [id](const Hit& q) { return q.id == id; });
+        return h == v.end() ? Box{0, 0, 0, 0} : h->r;
+    };
     const auto button = [&](Id id, const wstring& label, bool main) {
         const Box r = place(id);
         const bool on = enabled(id);
@@ -795,7 +949,7 @@ void draw() {
 
     // the bar: the game's name and the window's buttons
     cv.fill({0, 0, float(kW), kBarH}, kBarBg);
-    cv.centered({0, 0, float(kW), kBarH}, 4.0f, updating ? L"Atualizar MOTHER 3" : L"Instalar MOTHER 3", kTitle);
+    cv.centered({0, 0, float(kW), kBarH}, 4.0f, tr(updating ? kUpdateTitle : kInstallTitle), kTitle);
     for (const Id id : {kMinimize, kClose}) {
         const Box b = place(id);
         if (g.hot == id) cv.fill(b, id == kClose ? (pressed(id) ? kClosePress : kCloseHot) : pressed(id) ? kPress : kHot);
@@ -808,28 +962,34 @@ void draw() {
     cv.picture(g.logo.get(), 145.0f, 52.0f, 430.0f);
 
     if (g.page == kChoose) {
-        cv.centered(kAll, 182.0f, L"Escolha os dois arquivos para instalar o jogo.", kSoft);
+        cv.centered(kAll, 182.0f, tr({L"Escolha os dois arquivos para instalar o jogo.", L"Choose the two files to install the game.",
+                                      L"ゲームのインストールに必要な2つのファイルを選んでください。"}), kSoft);
         for (int i = 0; i < 3; ++i) {
             const Box c = card(i);
             const Pick& p = i ? g.bios : g.rom;
             const bool ok = i < 2 && p.ok, bad = i < 2 && p.bad;
             cv.fill(c, kPanel, 4.0f);
             cv.frame(c, kEdge, 4.0f);
-            cv.text(c.x + 14.0f, c.y + 9.0f, i == 0 ? L"ROM japonesa do MOTHER 3" : i == 1 ? L"BIOS do Game Boy Advance" : L"Pasta do jogo", kInk);
-            const wstring note = i == 2 ? g.dir : !p.note.empty() ? p.note : i ? L"Arquivo gba_bios.bin, de 16 KB" : L"Arquivo .gba original, de 32 MB";
+            cv.text(c.x + 14.0f, c.y + 9.0f, tr(i == 0 ? T{L"ROM japonesa do MOTHER 3", L"Japanese MOTHER 3 ROM", L"日本版 MOTHER 3 のROM"}
+                                                : i == 1 ? T{L"BIOS do Game Boy Advance", L"Game Boy Advance BIOS", L"ゲームボーイアドバンスのBIOS"}
+                                                         : T{L"Pasta do jogo", L"Game folder", L"ゲームのフォルダ"}), kInk);
+            const wstring note = i == 2 ? g.dir : !p.said().empty() ? p.said()
+                                 : tr(i ? T{L"Arquivo gba_bios.bin, de 16 KB", L"The gba_bios.bin file, 16 KB", L"gba_bios.bin ファイル（16 KB）"}
+                                        : T{L"Arquivo .gba original, de 32 MB", L"The original .gba file, 32 MB", L"改造していない .gba ファイル（32 MB）"});
             cv.text(c.x + 14.0f, c.y + 33.0f, cv.shorten(note, c.w - 180.0f), bad ? kWarn : kSoft);
             if (ok) cv.check(c.x + c.w - 156.0f, c.y + 23.0f, kInk);
-            button(i == 0 ? kPickRom : i == 1 ? kPickBios : kChangeDir, i == 2 ? L"Alterar" : ok ? L"Trocar" : L"Escolher", false);
+            button(i == 0 ? kPickRom : i == 1 ? kPickBios : kChangeDir, tr(i == 2 ? T{L"Alterar", L"Change", L"変更"} : ok ? T{L"Trocar", L"Change", L"変更"} : T{L"Escolher", L"Choose", L"選択"}), false);
         }
         const Box sc = place(kShortcut), box{sc.x, sc.y, kLineH, kLineH};
         cv.fill(box, pressed(kShortcut) ? kPress : lit(kShortcut) ? kMainHot : kFrame, 3.0f);
         if (g.shortcut) cv.check(box.x + 3.5f, box.y + 3.5f, lit(kShortcut) ? kInk : kCheckInk, 15.0f);
-        cv.text(sc.x + 32.0f, sc.y, L"Criar atalho na área de trabalho", kInk);
-        button(kInstall, L"Instalar", true);
-        cv.centered(kAll, 528.0f, L"Tradução para o português: equipe EarthBound Brasil", kTitle);
+        cv.text(sc.x + 32.0f, sc.y, tr(kShortcutText), kInk);
+        button(kInstall, tr({L"Instalar", L"Install", L"インストール"}), true);
+        cv.centered(kAll, 528.0f, tr({L"Tradução para o português: equipe EarthBound Brasil", L"English translation: The MOTHER 3 Fan Translation Team", L""}), kTitle);
     } else if (g.page == kWorking) {
         const float f = float(g.permille) / 1000.0f;
-        cv.centered(kAll, 250.0f, updating ? L"Atualizando o MOTHER 3" : L"Instalando o MOTHER 3", kInk, 2.0f);
+        cv.centered(kAll, 250.0f, tr(updating ? T{L"Atualizando o MOTHER 3", L"Updating MOTHER 3", L"MOTHER 3 を更新しています"}
+                                          : T{L"Instalando o MOTHER 3", L"Installing MOTHER 3", L"MOTHER 3 をインストールしています"}), kInk, 2.0f);
         const Box bar{110.0f, 306.0f, 500.0f, 22.0f};
         cv.fill(bar, kFrame, 3.0f);
         if (f > 0.0f) cv.fill({bar.x, bar.y, std::max(6.0f, bar.w * f), bar.h}, kMainHot, 3.0f);
@@ -838,23 +998,41 @@ void draw() {
         cv.text(bar.x + bar.w - cv.width(pc), 336.0f, pc, kInk);
     } else if (g.page == kDone) {
         cv.check(335.0f, 206.0f, kInk, 50.0f);
-        cv.centered(kAll, 276.0f, L"MOTHER 3 instalado", kInk, 2.0f);
+        cv.centered(kAll, 276.0f, tr({L"MOTHER 3 instalado", L"MOTHER 3 installed", L"インストールが完了しました"}), kInk, 2.0f);
         cv.centered(kAll, 318.0f, cv.shorten(g.dir, 560.0f), kSoft);
-        cv.centered(kAll, 344.0f, L"Seus jogos salvos ficam nessa mesma pasta.", kSoft);
-        button(kPlay, L"Jogar", true);
-        button(kOpenDir, L"Abrir a pasta", false);
+        cv.centered(kAll, 344.0f, tr({L"Seus jogos salvos ficam nessa mesma pasta.", L"Your saved games are kept in this same folder.",
+                                      L"セーブデータも同じフォルダに保存されます。"}), kSoft);
+        button(kPlay, tr({L"Jogar", L"Play", L"ゲームをはじめる"}), true);
+        button(kOpenDir, tr({L"Abrir a pasta", L"Open the folder", L"フォルダを開く"}), false);
     } else {
-        cv.centered(kAll, 236.0f, updating ? L"Não foi possível atualizar" : L"Não foi possível instalar", kInk, 2.0f);
+        cv.centered(kAll, 236.0f, tr(updating ? T{L"Não foi possível atualizar", L"Could not update", L"更新できませんでした"}
+                                          : T{L"Não foi possível instalar", L"Could not install", L"インストールできませんでした"}), kInk, 2.0f);
         float y = 284.0f;
         for (const wstring& l : cv.wrap(g.error, 520.0f)) {
             cv.centered(kAll, y, l, kWarn);
             y += kLineH + 4.0f;
         }
         if (updating) {
-            button(kInstall, L"Tentar de novo", true);
-            button(kPlay, L"Abrir o jogo", false);
+            button(kInstall, tr({L"Tentar de novo", L"Try again", L"もう一度試す"}), true);
+            button(kPlay, tr({L"Abrir o jogo", L"Open the game", L"ゲームを開く"}), false);
         } else {
-            button(kBack, L"Voltar", true);
+            button(kBack, tr({L"Voltar", L"Back", L"戻る"}), true);
+        }
+    }
+    if (g.page == kChoose) {   // "Language" in the three, as in the game's own menu
+        const Box b = place(kLanguage);
+        if (menu || lit(kLanguage)) cv.fill({b.x, 2.0f, b.w, kBarH - 4.0f}, pressed(kLanguage) ? kPress : kHot, 3.0f);
+        cv.text(b.x + 8.0f, 4.0f, L"Language", kInk);
+    }
+    if (menu) {
+        cv.fill(kMenu, kPanel, 4.0f);
+        cv.frame(kMenu, Rgb{.24f, .24f, .28f, 1}, 4.0f);
+        for (int i = 0; i < kLanguages; ++i) {
+            const Id id = Id(kFirstLanguage + i);
+            const Box b = place(id);
+            if (lit(id)) cv.fill({b.x + 5.0f, b.y, b.w - 10.0f, b.h}, pressed(id) ? kPress : kHot, 3.0f);
+            cv.text(b.x + 12.0f, b.y + 2.0f, kRoms[i].name, kInk);
+            if (i == language) cv.check(b.x + b.w - 28.0f, b.y + 5.0f, kCheckInk, 15.0f);
         }
     }
     cv.frame({0, 0, float(kW), float(kH)}, Rgb{.24f, .24f, .28f, 1});
@@ -866,10 +1044,12 @@ wstring pick_file(bool rom) {
     IFileOpenDialog* d = nullptr;
     wstring out;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, reinterpret_cast<void**>(&d)))) return out;
-    const COMDLG_FILTERSPEC r[] = {{L"ROM de Game Boy Advance (*.gba)", L"*.gba"}, {L"Todos os arquivos", L"*.*"}};
-    const COMDLG_FILTERSPEC b[] = {{L"BIOS do Game Boy Advance (*.bin)", L"*.bin"}, {L"Todos os arquivos", L"*.*"}};
+    const wchar_t* all = tr({L"Todos os arquivos", L"All files", L"すべてのファイル"});
+    const COMDLG_FILTERSPEC r[] = {{tr({L"ROM de Game Boy Advance (*.gba)", L"Game Boy Advance ROM (*.gba)", L"ゲームボーイアドバンスのROM (*.gba)"}), L"*.gba"}, {all, L"*.*"}};
+    const COMDLG_FILTERSPEC b[] = {{tr({L"BIOS do Game Boy Advance (*.bin)", L"Game Boy Advance BIOS (*.bin)", L"ゲームボーイアドバンスのBIOS (*.bin)"}), L"*.bin"}, {all, L"*.*"}};
     d->SetFileTypes(2, rom ? r : b);
-    d->SetTitle(rom ? L"Escolha a ROM japonesa do MOTHER 3" : L"Escolha a BIOS do Game Boy Advance");
+    d->SetTitle(tr(rom ? T{L"Escolha a ROM japonesa do MOTHER 3", L"Choose the Japanese MOTHER 3 ROM", L"日本版 MOTHER 3 のROMを選んでください"}
+                       : T{L"Escolha a BIOS do Game Boy Advance", L"Choose the Game Boy Advance BIOS", L"ゲームボーイアドバンスのBIOSを選んでください"}));
     IShellItem* it = nullptr;
     PWSTR p = nullptr;
     if (SUCCEEDED(d->Show(g.wnd)) && SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) out = p;
@@ -899,7 +1079,7 @@ wstring pick_dir() {
     DWORD o = 0;
     d->GetOptions(&o);
     d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    d->SetTitle(L"Escolha onde a pasta do jogo vai ficar");
+    d->SetTitle(tr({L"Escolha onde a pasta do jogo vai ficar", L"Choose where the game's folder will go", L"ゲームのフォルダを置く場所を選んでください"}));
     IShellItem* it = nullptr;
     PWSTR p = nullptr;
     if (SUCCEEDED(d->Show(g.wnd)) && SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) out = p;
@@ -920,7 +1100,7 @@ void start_install() {
     if (g.worker.joinable()) g.worker.join();
     g.page = kWorking;
     g.permille = 0;
-    g.step = L"Preparando";
+    g.step = tr(kPreparing);
     g.job.dir = g.dir;
     g.job.shortcut = g.shortcut;
     g.job.cancel = false;
@@ -942,7 +1122,7 @@ void start_install() {
         } catch (const Cancelled&) {
             r = 2;
         } catch (const std::bad_alloc&) {
-            g.error = L"Faltou memória. Feche outros programas e tente de novo.";
+            g.error = tr(kNoMemory);
             r = 1;
         }
         CoUninitialize();
@@ -951,8 +1131,21 @@ void start_install() {
     repaint();
 }
 
+wstring full_path(const wstring& p) {
+    wchar_t full[4096];
+    return GetFullPathNameW(p.c_str(), 4096, full, nullptr) ? trim_slash(full) : p;
+}
+
+void choose_language(int l) {
+    language = l;
+    if (!g.dir_given) g.dir = full_path(default_dir());
+    if (g.wnd) SetWindowTextW(g.wnd, tr(updating ? kUpdateTitle : kInstallTitle));
+}
+
 void act(Id id) {
     if (!enabled(id)) return;
+    if (id >= kFirstLanguage && id < kMinimize) choose_language(id - kFirstLanguage);
+    g.menu = id == kLanguage && !g.menu;
     switch (id) {
         case kPickRom:
         case kPickBios: {
@@ -962,7 +1155,7 @@ void act(Id id) {
         }
         case kChangeDir: {
             const wstring p = pick_dir();
-            if (!p.empty()) g.dir = game_dir_in(p);
+            if (!p.empty()) { g.dir = game_dir_in(p); g.dir_given = true; }
             break;
         }
         case kShortcut: g.shortcut = !g.shortcut; break;
@@ -1088,6 +1281,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             ReleaseCapture();
             repaint();
             if (id != kNone && id == was) act(id);
+            else if (g.menu && id == kNone) { g.menu = false; repaint(); }
             return 0;
         }
         case WM_KEYDOWN:
@@ -1097,7 +1291,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             else if ((wp == VK_RETURN || wp == VK_SPACE) && !(lp & (1 << 30))) {
                 if (g.focus != kNone && shown(g.focus)) act(g.focus);
                 else if (wp == VK_RETURN) act(g.page == kChoose || (g.page == kFailed && updating) ? kInstall : g.page == kDone ? kPlay : g.page == kFailed ? kBack : kNone);
-            } else if (wp == VK_ESCAPE) SendMessageW(w, WM_CLOSE, 0, 0);
+            } else if (wp == VK_ESCAPE && g.menu) { g.menu = false; repaint(); }
+            else if (wp == VK_ESCAPE) SendMessageW(w, WM_CLOSE, 0, 0);
             return 0;
         case WM_DROPFILES: {   // files dropped on the window: each goes to its own field
             HDROP d = reinterpret_cast<HDROP>(wp);
@@ -1180,10 +1375,9 @@ int run_window(HINSTANCE inst) {
     wc.hIconSm = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     wc.lpszClassName = L"Mother3Instalador";
     RegisterClassExW(&wc);
-    HWND w = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Instalar MOTHER 3", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+    HWND w = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, tr(updating ? kUpdateTitle : kInstallTitle), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
                              0, 0, kW, kH, nullptr, nullptr, inst, nullptr);
     if (!w) return 1;
-    if (updating) SetWindowTextW(w, L"Atualizar MOTHER 3");
     g.wnd = w;
     using DpiFn = UINT(WINAPI*)(HWND);
     const auto dpi_of = reinterpret_cast<DpiFn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")));
@@ -1218,6 +1412,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int n = 0;
     LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n);
     bool quiet = false;
+    int lang = -1;
     wstring rom, bios;
     for (int i = 1; a && i < n; ++i) {
         const wstring s = a[i];
@@ -1225,6 +1420,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (s == L"--rom") rom = value();
         else if (s == L"--bios") bios = value();
         else if (s == L"--dir") g.dir = trim_slash(value());
+        else if (s == L"--lang") {
+            const std::string v = utf8(value());
+            for (int l = 0; l < kLanguages; ++l)
+                if (v == kRoms[l].key) lang = l;
+        }
         else if (s == L"--no-shortcut") g.shortcut = false;
         else if (s == L"--shortcut-dir") g.job.shortcut_dir = trim_slash(value());
         else if (s == L"--dpi") g.dpi = UINT(std::max(0, _wtoi(value().c_str())));
@@ -1238,12 +1438,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
     }
     LocalFree(a);
-    if (g.dir.empty()) g.dir = default_dir();
-    wchar_t full[4096];
-    if (GetFullPathNameW(g.dir.c_str(), 4096, full, nullptr)) g.dir = trim_slash(full);
+    // The language: asked for, an installation's own, Windows'.
+    g.dir_given = !g.dir.empty();
+    const LANGID win = PRIMARYLANGID(GetUserDefaultUILanguage());
+    const int windows = win == LANG_PORTUGUESE ? kPt : win == LANG_JAPANESE ? kJa : kEn;
+    language = lang >= 0 ? lang : windows;
+    if (!g.dir_given) g.dir = default_dir();
+    g.dir = full_path(g.dir);
+    if (lang < 0) lang = language_in(g.dir);
+    if (lang >= 0) language = lang;
     if (updating) {
         g.shortcut = false;
-        if (rom.empty()) rom = installed(L"rom.cfg", kRomPath);
+        if (rom.empty()) rom = installed(L"rom.cfg", kRoms[kPt].path);
         if (bios.empty()) bios = installed(L"bios.cfg", kBiosPath);
     }
     if (!rom.empty()) check(&g.rom, true, rom);
@@ -1251,8 +1457,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (updating && !(g.rom.ok && g.bios.ok)) updating = false;   // asks for them
     if (!quiet) return run_window(inst);
     wstring msg;
-    if (!g.rom.ok) msg = L"ROM: " + (g.rom.note.empty() ? L"não informada" : g.rom.note);
-    else if (!g.bios.ok) msg = L"BIOS: " + (g.bios.note.empty() ? L"não informada" : g.bios.note);
+    constexpr T kNotGiven{L"não informada", L"not given", L"指定されていません"};
+    if (!g.rom.ok) msg = L"ROM: " + (g.rom.said().empty() ? tr(kNotGiven) : g.rom.said());
+    else if (!g.bios.ok) msg = L"BIOS: " + (g.bios.said().empty() ? tr(kNotGiven) : g.bios.said());
     else {
         g.job.dir = g.dir;
         g.job.shortcut = g.shortcut;
@@ -1261,7 +1468,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         } catch (const Failure& f) {
             msg = f.text;
         } catch (const std::bad_alloc&) {
-            msg = L"Faltou memória.";
+            msg = tr(kNoMemory);
         }
     }
     if (!msg.empty()) std::fprintf(stderr, "%s\n", utf8(msg).c_str());

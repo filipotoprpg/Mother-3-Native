@@ -1914,7 +1914,7 @@ void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     audiomix::frame_tick();                           // music / sound-effect volume changes
     challenges::frame_tick();                         // Desafios: level-1 run (guest writes only when on)
     secretroom::frame_tick(int(frame->view_width), int(frame->view_height), int(frame->extra_left),
-                           int(frame->extra_top));    // round 35: the secret room (camera, older states' room 180)
+                           int(frame->extra_top));    // round 35: the port's own room (camera, older states' room 180)
     // Menus (the Battle Memory since round 15b, every pause menu and the
     // battle's command menus since round 21): the guest CPU runs faster while
     // one is open (any view size), so moving the cursor, switching character

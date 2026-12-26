@@ -23,10 +23,13 @@
 
 #include "runtime.h"
 #include "runtime_arm.h"
+#include "ui_text.h"
 #include "win_paths.h"
 #include "mother3_extended_view.h"
 namespace mother3 { void rom_fixups(std::uint8_t* rom, std::size_t size); }   // mother3_rom_fixups.cpp
 #include "mother3_hd_boot.h"
+#include "mother3_language.h"
+#include "mother3_save_names.h"
 #include "mother3_save_slots.h"
 #include "mother3_save_view.h"
 #include "mother3_discord.h"
@@ -188,17 +191,6 @@ constexpr const char* kMother3ButtonLabels[10] = {
                                        // previous character in menus
 };
 
-bool sha1_equals(const char* a, const char* b) {
-    if (!a || !b) return false;
-    for (; *a && *b; ++a, ++b) {
-        char x = *a, y = *b;
-        if (x >= 'A' && x <= 'Z') x = static_cast<char>(x - 'A' + 'a');
-        if (y >= 'A' && y <= 'Z') y = static_cast<char>(y - 'A' + 'a');
-        if (x != y) return false;
-    }
-    return *a == *b;
-}
-
 // ---- Salvamento automático (99 save slots + AUTO, src/mother3_save_slots.cpp)
 // One BOOL item under Melhorias > Opções do jogo, persisted by the engine as
 // config.ini [Enhancements] autosave (RunOptions::ui_extra_persist_keys).
@@ -321,7 +313,8 @@ int game_ui_set(const char* key, int value) {
 }
 
 void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
-    mother3::saveslots::enable(GBARECOMP_BUILTIN_SHA1);
+    const char* const sha1 = mother3::lang::rom_sha1();
+    mother3::saveslots::enable(sha1);
     std::filesystem::path cfg = "config.ini";
     if (argv0 && *argv0) {
         std::filesystem::path p(argv0);
@@ -335,8 +328,8 @@ void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
                                                         {kNoMenuMusicKey, "no_menu_music"},
                                                         {kLevel1Key, "level1_run"},
                                                         {kHardModeKey, "hard_mode"}};
-    mother3::challenges::enable(GBARECOMP_BUILTIN_SHA1);
-    mother3::secretroom::enable(GBARECOMP_BUILTIN_SHA1);
+    mother3::challenges::enable(sha1);
+    mother3::secretroom::enable(sha1);
     gbarecomp::ini_apply_persisted_bools(cfg.string(), "Enhancements", persisted,
                                          sizeof(persisted) / sizeof(persisted[0]), game_ui_set);
     if (const char* e = std::getenv("MOTHER3_AUTOSAVE"); e && *e)
@@ -346,24 +339,34 @@ void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
     mother3::discord::start(cfg.string());
     // "Depuração" menu (src/mother3_debug_menu.cpp): hidden and everything OFF
     // at each launch; the button code below shows it.
-    mother3::debugmenu::enable(GBARECOMP_BUILTIN_SHA1);
+    mother3::debugmenu::enable(sha1);
     // Music / sound-effect volumes (src/mother3_audio_mix.cpp), Áudio menu.
-    mother3::audiomix::enable(GBARECOMP_BUILTIN_SHA1, cfg.string().c_str());
-    // The game's own letters in the menus, from the ROM (src/mother3_ui_font.cpp);
-    // PT-BR ROM only.
-    mother3::uifont::enable(GBARECOMP_BUILTIN_SHA1);
+    mother3::audiomix::enable(sha1, cfg.string().c_str());
+    // The game's own letters in the menus, from the ROM (src/mother3_ui_font.cpp).
+    mother3::uifont::enable(sha1);
 #if defined(GBARECOMP_RUNTIME_UI)
     if (mother3::uifont::enabled()) {
         opts.ui_font_pixel_em = mother3::uifont::pixel_em();
         opts.ui_font_pixel_glyph = mother3::uifont::pixel_glyph;
+        opts.ui_font_characters = mother3::uifont::characters;
     }
     opts.ui_game_audio_draw = mother3::audiomix::draw_audio_items;
     // Ajuda > Verificar atualizações (its window comes after the debug menu's).
     opts.ui_game_help_draw = mother3::update::draw_help_item;
-    opts.ui_game_windows_draw = [] { mother3::debugmenu::draw_windows(); mother3::update::draw_window(); };
-    opts.ui_game_windows_open = [] { return mother3::debugmenu::windows_open() || mother3::update::window_open(); };
-    opts.ui_game_windows_back = mother3::update::window_back;
-    opts.ui_game_quit_requested = mother3::update::quit_requested;
+    opts.ui_game_windows_draw = [] {
+        mother3::debugmenu::draw_windows();
+        mother3::update::draw_window();
+        mother3::lang::draw_window();
+    };
+    opts.ui_game_windows_open = [] {
+        return mother3::debugmenu::windows_open() || mother3::update::window_open() || mother3::lang::window_open();
+    };
+    opts.ui_game_windows_back = [] { return mother3::lang::window_back() || mother3::update::window_back(); };
+    opts.ui_game_quit_requested = [] { return mother3::update::quit_requested() || mother3::lang::quit_requested(); };
+    if (mother3::lang::installed_rom()) {
+        opts.ui_game_last_menu_title = "Language";
+        opts.ui_game_last_menu_draw = mother3::lang::draw_menu;
+    }
     opts.ui_about_line = mother3::update::version_line();
     opts.ui_extra_items = kGameItems;
     opts.ui_extra_item_count = sizeof(kGameItems) / sizeof(kGameItems[0]);
@@ -379,7 +382,7 @@ void init_save_slots(const char* argv0, gbarecomp::RunOptions& opts) {
         static const std::uint8_t kDebugMenuCode[] = {6, 6, 7, 7, 5, 4, 5, 4, 1, 0};
         opts.button_code = kDebugMenuCode;
         opts.button_code_length = sizeof(kDebugMenuCode);
-        opts.button_code_label = "Código do menu Depuração:";
+        opts.button_code_label = gbarecomp::tr("Código do menu Depuração:");
         opts.on_button_code = mother3::debugmenu::unlock;
     }
 #endif
@@ -402,6 +405,8 @@ void print_usage() {
 
 int main(int argc, char** argv) {
     gbarecomp::normalize_windows_args(&argc, &argv);   // folders with any letters in their names (win_paths.h)
+    mother3::lang::start(GBARECOMP_BUILTIN_SHA1, GBARECOMP_BUILTIN_CRC32);
+    const char* const rom_sha1 = mother3::lang::rom_sha1();
     mother3::update::start();
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0 ||
@@ -428,16 +433,19 @@ int main(int argc, char** argv) {
     // values; CLI / TOML can override.
     gbarecomp::RunOptions opts;
     opts.builtin_game_name = GBARECOMP_BUILTIN_NAME;
-    opts.builtin_rom_sha1  = (sizeof(GBARECOMP_BUILTIN_SHA1) > 1)
-                                 ? GBARECOMP_BUILTIN_SHA1
-                                 : nullptr;
+    opts.builtin_rom_sha1 = rom_sha1;
     // Where the installer (tools/installer) puts the two files, from the exe.
     opts.installed_bios = "gbarecomp/bios/gba_bios.bin";
-    if (sha1_equals(GBARECOMP_BUILTIN_SHA1, "330c62deaf9d285ce316e13a65feb784cec9030f"))
-        opts.installed_rom = "variants/mother3ptbr/roms/mother3_ptbr.gba";
+    opts.installed_rom = mother3::lang::installed_rom();
+    opts.rom_cache_filename = mother3::lang::rom_cache();
+    opts.game_config = mother3::lang::game_config();
+    bool own_rom = false;   // a named ROM keeps its own save beside it
+    for (int i = 1; i < argc; ++i) own_rom = own_rom || std::strcmp(argv[i], "--rom") == 0;
+    if (!own_rom) opts.battery_save = mother3::lang::battery_save();
+    opts.ui_translate = mother3::lang::tr;
     // CRC32 of the pinned ROM (same dump the SHA-1 gates on); the
     // launcher's GAME card uses it for its "ROM verified" check.
-    opts.builtin_rom_crc32 = GBARECOMP_BUILTIN_CRC32;
+    opts.builtin_rom_crc32 = mother3::lang::rom_crc32();
 #if defined(MOTHER3RECOMP_EMERALD_GLUE)
     opts.mod_game_id       = "pokemon-emerald-us";
     opts.mod_owns_adaptive_view = true;
@@ -455,7 +463,7 @@ int main(int argc, char** argv) {
     // Hash-gated to the JP / PT-BR ROMs. Host-side only: margins are authored
     // from guest RAM/VRAM/ROM; guest logic and memory are never changed.
     // Non-field screens (menus, battles, transitions) stay 240x160 + pillarbox.
-    if (mother3::select_rom(GBARECOMP_BUILTIN_SHA1)) {
+    if (mother3::select_rom(rom_sha1)) {
         opts.max_view_width = mother3::kMaxViewWidth;           // up to 32:9 (569)
         opts.max_resize_view_width = mother3::kMaxViewWidth;
         opts.max_resize_view_height = 160;   // portrait growth not validated live yet
@@ -463,6 +471,7 @@ int main(int argc, char** argv) {
         opts.extended_view_init = mother3::install_extended_view;
         opts.extended_view_frame = mother3::update_extended_view;
         opts.rom_fixups = mother3::rom_fixups;       // PT-BR data fixes (mother3_rom_fixups.cpp)
+        opts.save_fixups = mother3::savenames::battery;   // the names' letters (mother3_save_names.h)
         opts.launcher_expose_widescreen = true;      // in-game "16:9"
         opts.launcher_expose_adaptive_view = true;   // in-game "Adaptive"
         // Zoom-out (RunOptions::max_view_height): the field/object layers
@@ -476,28 +485,27 @@ int main(int argc, char** argv) {
     // menus it switches to the previous character (R the next). Remapping it
     // to A would break that, so it has no row and keybinds.ini cannot move it.
     opts.gba_button_labels = kMother3ButtonLabels;
-    opts.controls_gba_section_title = "Botões";
-    opts.controls_name_column_title = "Ação";
+    opts.controls_gba_section_title = gbarecomp::tr("Botões");
+    opts.controls_name_column_title = gbarecomp::tr("Ação");
     opts.fixed_gba_buttons = 1u << 9;   // L
 #endif
-    if (sha1_equals(GBARECOMP_BUILTIN_SHA1, "330c62deaf9d285ce316e13a65feb784cec9030f")) {
-        // 99 save slots + AUTO: the PT-BR game.toml declares the seams.
-        init_save_slots(argc > 0 ? argv[0] : nullptr, opts);
-    }
+    // 99 save slots + AUTO and the rest of the menus: variants/port_hooks.toml
+    // declares the seams.
+    init_save_slots(argc > 0 ? argv[0] : nullptr, opts);
     // PT-BR boot screens in HD (src/mother3_hd_boot.cpp, docs/HD_BOOT_SCREENS.md):
     // the player's own PNGs from <exe dir>/assets/hd/boot, shown at window
     // resolution over the recognised native screens with their native fades.
     // Presentation only; null for other ROMs.
-    opts.hd_screens = mother3::hd_boot_catalog(GBARECOMP_BUILTIN_SHA1);
+    opts.hd_screens = mother3::hd_boot_catalog(rom_sha1);
     // PT-BR save / file screen (src/mother3_save_view.cpp, SAVE_DESIGN.md 2):
     // the game's save list recomposed on the presented picture (bars, header,
     // three rows, numbers, the frog). Presentation only; null for other ROMs
     // and with MOTHER3_SAVE_VIEW=0.
-    opts.present_filter = mother3::save_view_filter(GBARECOMP_BUILTIN_SHA1);
+    opts.present_filter = mother3::save_view_filter(rom_sha1);
     // Round 24: the quick map ("Mapa rápido", holding R) drawn after it.
-    opts.present_filter = mother3::quick_map_chain(opts.present_filter, GBARECOMP_BUILTIN_SHA1);
+    opts.present_filter = mother3::quick_map_chain(opts.present_filter, rom_sha1);
     // Round 24: the scrolling text screens' rows above the text layer and cinema bars.
-    opts.present_filter = mother3::scroll_view_chain(opts.present_filter, GBARECOMP_BUILTIN_SHA1);
+    opts.present_filter = mother3::scroll_view_chain(opts.present_filter, rom_sha1);
     opts.launcher_region   = (sizeof(GBARECOMP_BUILTIN_REGION) > 1)
                                  ? GBARECOMP_BUILTIN_REGION
                                  : nullptr;
@@ -512,8 +520,10 @@ int main(int argc, char** argv) {
     std::vector<char*> av;
     av.reserve(args.size());
     for (auto& s : args) av.push_back(s.data());
-    return gbarecomp::run_game(static_cast<int>(av.size()), av.data(), opts);
+    const int rc = gbarecomp::run_game(static_cast<int>(av.size()), av.data(), opts);
 #else
-    return gbarecomp::run_game(argc, argv, opts);
+    const int rc = gbarecomp::run_game(argc, argv, opts);
 #endif
+    mother3::lang::reopen_if_asked();
+    return rc;
 }

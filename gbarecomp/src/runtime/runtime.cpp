@@ -57,6 +57,7 @@
 #endif
 #include "ws_provenance.h"
 #include "ws_sidecar.h"
+#include "ui_text.h"
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "recomp_runtime_ui.h"
 #include "runtime_menu_bar.h"
@@ -1061,6 +1062,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     if (opts.builtin_rom_crc32 != 0) {
         args.rom_crc32 = opts.builtin_rom_crc32;
     }
+    if (opts.game_config) args.config = opts.game_config;
+    g_ui_translate = opts.ui_translate;
 
     find_config_arg(argc, argv, &args);
 
@@ -1079,6 +1082,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         std::fprintf(stderr, "[gbarecomp:runtime] %s\n", err.c_str());
         return 1;
     }
+    if (args.save_path.empty() && opts.battery_save) args.save_path = opts.battery_save;
     const float gyro_sensitivity_calibration =
         std::isfinite(opts.gyro_sensitivity_calibration) &&
                 opts.gyro_sensitivity_calibration > 0.0f
@@ -1133,7 +1137,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         spec.display_name   = "GBA BIOS";
         spec.dialog_filter  = "GBA BIOS (*.bin;*.BIN)\0*.bin;*.BIN\0"
                               "All Files (*.*)\0*.*\0";
-        spec.dialog_title   = "Escolha a BIOS do Game Boy Advance (gba_bios.bin)";
+        spec.dialog_title   = tr("Escolha a BIOS do Game Boy Advance (gba_bios.bin)");
         spec.cache_filename = "bios.cfg";
         spec.beside_exe     = opts.installed_bios;
         spec.expected_size  = gba::GbaBios::kSize;
@@ -1168,8 +1172,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                 ? "game ROM" : args.game_short_name.c_str();
         spec.dialog_filter  = "GBA ROM (*.gba;*.GBA)\0*.gba;*.GBA\0"
                               "All Files (*.*)\0*.*\0";
-        spec.dialog_title   = "Escolha a ROM do jogo (.gba)";
-        spec.cache_filename = "rom.cfg";
+        spec.dialog_title   = tr("Escolha a ROM do jogo (.gba)");
+        spec.cache_filename = opts.rom_cache_filename && *opts.rom_cache_filename ? opts.rom_cache_filename : "rom.cfg";
         spec.beside_exe     = opts.installed_rom;
         spec.expected_size  = 0;  // GBA ROMs vary in size; SHA-1 covers it
         spec.expected_sha1  = args.rom_sha1.c_str();
@@ -1528,8 +1532,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         const std::string path = derive_battery_save_path(args.save_path, args.rom);
         if (check && !claim_save_for_this_process(path, 2000)) {
             std::fprintf(stderr, "[gbarecomp:runtime] another running copy holds %s\n", path.c_str());
-            host_message(host_title, host_title + " já está aberto.\n\nA janela que já estava aberta vai aparecer. "
-                                     "Para abrir o jogo de novo, feche-a primeiro.", false);
+            host_message(host_title, host_title + tr(" já está aberto.\n\nA janela que já estava aberta vai aparecer. "
+                                     "Para abrir o jogo de novo, feche-a primeiro."), false);
             show_other_instance();
             return 0;
         }
@@ -1658,6 +1662,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                              bus.save().flash_size());
                 return 1;
             }
+            if (opts.save_fixups) opts.save_fixups(save_bytes.data(), save_bytes.size());
             if (!bus.save().load_flash_bytes(save_bytes.data(),
                                              save_bytes.size())) {
                 std::fprintf(stderr,
@@ -2723,6 +2728,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             hooks.font_path = exe_dir + "/assets/fonts/LatoLatin-Regular.ttf";
             hooks.font_pixel_em = opts.ui_font_pixel_em;
             hooks.font_pixel_glyph = opts.ui_font_pixel_glyph;
+            hooks.font_characters = opts.ui_font_characters;
+            hooks.font_pixel_scale = opts.ui_font_pixel_scale;
             hooks.request_quit = [&]() { runtime_ui_context.pending_quit = true; };
             hooks.request_reset = [&]() { runtime_ui_context.pending_reset = true; };
             hooks.view_info = [&](MenuBarViewInfo* vi) {
@@ -2756,6 +2763,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             hooks.game_windows_back = opts.ui_game_windows_back;
             hooks.game_quit_requested = opts.ui_game_quit_requested;
             hooks.about_line = opts.ui_about_line;
+            hooks.game_last_menu_title = opts.ui_game_last_menu_title;
+            hooks.game_last_menu_draw = opts.ui_game_last_menu_draw;
             hooks.button_code = opts.button_code;
             hooks.button_code_length = opts.button_code_length;
             hooks.button_code_label = opts.button_code_label;
@@ -3457,7 +3466,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         };
         if (power_on_state.empty()) {
             std::fprintf(stderr, "[gbarecomp:runtime] game reset: no power-on image\n");
-            toast("Não foi possível reiniciar o jogo", 4.0f);
+            toast(tr("Não foi possível reiniciar o jogo"), 4.0f);
             return;
         }
         // Never lose the battery save: write it out first, and keep playing
@@ -3465,7 +3474,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         if (!flush_save()) {
             std::fprintf(stderr, "[gbarecomp:runtime] game reset cancelled: the battery "
                          "save could not be written\n");
-            toast("Reinício cancelado: não foi possível gravar o save", 5.0f);
+            toast(tr("Reinício cancelado: não foi possível gravar o save"), 5.0f);
             return;
         }
         gba::GbaSave& chip = bus.save();
@@ -3478,7 +3487,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         std::string e;
         if (!restore_machine(power_on_state, e)) {
             std::fprintf(stderr, "[gbarecomp:runtime] game reset failed: %s\n", e.c_str());
-            toast("Não foi possível reiniciar o jogo", 4.0f);
+            toast(tr("Não foi possível reiniciar o jogo"), 4.0f);
             return;
         }
         gba_mod_audio_on_machine_restore();
@@ -3500,7 +3509,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         if (!chip_ok)
             std::fprintf(stderr, "[gbarecomp:runtime] game reset: the save chip "
                          "contents could not be restored\n");
-        toast("Jogo reiniciado", 2.5f);
+        toast(tr("Jogo reiniciado"), 2.5f);
     };
 
 #if GBARECOMP_TEST_TOOLS
@@ -3906,8 +3915,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // (round 44) Say it once and keep trying: the player saved in
                 // the game, which cannot know that the file was refused.
                 if (!ok && !save_flush_failed)
-                    runtime_post_notice("O save ainda não foi gravado no disco: a pasta de saves está protegida, cheia ou "
-                                        "indisponível. O jogo continua tentando.", 8.0f);
+                    runtime_post_notice(tr("O save ainda não foi gravado no disco: a pasta de saves está protegida, cheia ou "
+                                        "indisponível. O jogo continua tentando."), 8.0f);
                 save_flush_failed = !ok;
             }
         }
@@ -3983,9 +3992,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     bool save_ok = flush_save();
     if (args.window && args.tcp_port <= 0) {
         while (!save_ok && host_ask_retry(host_title,
-                   "O último save feito no jogo não pôde ser gravado no disco:\n" + args.save_path +
-                   "\n\nVerifique se a pasta não está protegida e se há espaço livre.\n"
-                   "Repetir tenta gravar de novo. Cancelar fecha o jogo sem gravar."))
+                   tr("O último save feito no jogo não pôde ser gravado no disco:\n") + args.save_path +
+                   tr("\n\nVerifique se a pasta não está protegida e se há espaço livre.\n"
+                   "Repetir tenta gravar de novo. Cancelar fecha o jogo sem gravar.")))
             save_ok = flush_save();
     }
 

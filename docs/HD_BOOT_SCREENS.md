@@ -1,9 +1,10 @@
-# MOTHER 3 PT-BR boot screens in HD
+# MOTHER 3 boot screens in HD
 
 Sources: `src/mother3_hd_boot.{h,cpp}` (which screen, which fade), engine
 overlay `gbarecomp/src/runtime/hd_screens.{h,cpp}` + `host_window.cpp`
 (`gbarecomp/ENHANCEMENTS.md` section 4), wiring in `src/main.cpp`
-(`RunOptions::hd_screens`, PT-BR ROM `330c62deâ€¦` only).
+(`RunOptions::hd_screens`). The three languages have the same screens (same map hashes);
+Japanese has no translation credits.
 
 The player supplies the pictures. The program contains no picture: it loads PNG
 files from `<exe dir>\assets\hd\boot\` named by `manifest.ini` in that folder,
@@ -28,6 +29,8 @@ only that rectangle of the image and is required for `title_logo`:
 |---|---|---|
 | `health_warning` | `01_health_warning.png` | Aviso de saÃºde e seguranÃ§a |
 | `translation_credits` | `02_translation_credits.png` | CrÃ©ditos da traduÃ§Ã£o |
+| `health_warning_en`, `health_warning_ja` | `01_health_warning_en.png`, `01_health_warning_ja.png` | The same screen in English and in Japanese |
+| `translation_credits_en` | `02_translation_credits_en.png` | The credits of the English translation |
 | `gameboy_player` | `03_gameboy_player.png` | Logo GAME BOY PLAYER |
 | `nintendo` | `04_nintendo.png` | Nintendo |
 | `shigesato_itoi` | `05_shigesato_itoi.png` | SHIGESATO ITOI |

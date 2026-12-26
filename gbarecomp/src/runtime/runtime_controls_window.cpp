@@ -9,6 +9,8 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"  // SetFocusID: nav cursor on the first slot
+#include "ui_text.h"
+#include "ui_wrap.h"
 
 #include <SDL.h>
 
@@ -62,7 +64,7 @@ bool action_bound_live(int a) {
 std::string conflict_name(int a) {
     std::string n = input_action_label(a);
     if (input_action_fixed(a))
-        n += std::string(" (botão ") + input_action_button_name(a) + " fixo)";
+        n += tr_fill(" (botão {0} fixo)", {input_action_button_name(a)});
     return n;
 }
 
@@ -96,7 +98,7 @@ std::string key_conflict(const InputBindingSet& set, int a, int slot) {
         }
     }
     std::string out;
-    if (!list.empty()) out = "Também usado em: " + list + ".";
+    if (!list.empty()) out = tr_fill("Também usado em: {0}.", {list});
     return out;
 }
 
@@ -117,11 +119,11 @@ std::string pad_conflict(const HostWindow& win, const InputBindingSet& set, int 
         }
     }
     std::string out;
-    if (!list.empty()) out = "Também usado em: " + list + ".";
+    if (!list.empty()) out = tr_fill("Também usado em: {0}.", {list});
     if (set.analog_move && is_left_stick_code(code) && !is_direction(a)) {
         if (!out.empty()) out += "\n";
-        out += "O analógico esquerdo também move o personagem "
-               "(\"Mover com o analógico esquerdo\" está ligado).";
+        out += tr("O analógico esquerdo também move o personagem "
+               "(\"Mover com o analógico esquerdo\" está ligado).");
     }
     return out;
 }
@@ -131,7 +133,7 @@ void tooltip(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-        ImGui::TextUnformatted(text);
+        ui_text(text);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
@@ -139,10 +141,10 @@ void tooltip(const char* text) {
 
 const char* style_name(int style) {
     switch (style) {
-        case kPadStyleNintendo: return "padrão Nintendo";
-        case kPadStylePlayStation: return "padrão PlayStation";
-        case kPadStyleXbox: return "padrão Xbox";
-        default: return "genérico";
+        case kPadStyleNintendo: return tr("padrão Nintendo");
+        case kPadStylePlayStation: return tr("padrão PlayStation");
+        case kPadStyleXbox: return tr("padrão Xbox");
+        default: return tr("genérico");
     }
 }
 
@@ -189,7 +191,7 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
             restore_nav_cursor_ = cap_from_nav_;
             if (r == 1 || r == 3) {
                 InputBindingSet set = win.input_bindings();
-                const char* slot_name = cap_slot_ == 0 ? "principal" : "alternativa";
+                const char* slot_name = cap_slot_ == 0 ? "main" : "alternative";
                 if (cap_pad_) set.pad[cap_action_][cap_slot_] = r == 1 ? pad : kPadNone;
                 else {
                     if (input_action_is_gba(cap_action_)) key.mods = 0;
@@ -201,7 +203,7 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
                              cap_pad_ ? "controller" : "keyboard", slot_name,
                              cap_pad_ ? pad_binding_token(set.pad[cap_action_][cap_slot_]).c_str()
                                       : key_binding_token(set.key[cap_action_][cap_slot_]).c_str());
-                apply(win, r == 1 ? "Atribuição salva." : "Campo limpo.");
+                apply(win, r == 1 ? tr("Atribuição salva.") : tr("Campo limpo."));
             }
         }
     }
@@ -225,7 +227,7 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
         restore_nav_cursor_ = false;
     }
     bool keep = true;
-    if (ImGui::Begin("Configurar controles", &keep,
+    if (ImGui::Begin(tr("Configurar controles"), &keep,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         // Tighter rows than the bar's style, so the default 720x480 window
         // shows more of the table.
@@ -237,13 +239,13 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
         const bool pad_connected = win.controller_connected();
         const int style = win.controller_style();
         if (pad_connected) {
-            ImGui::Text("Controle: %s", win.controller_name().c_str());
+            ImGui::Text(tr("Controle: %s"), win.controller_name().c_str());
             ImGui::SameLine();
             ImGui::TextDisabled("(%s)", style_name(style));
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "Nenhum controle conectado");
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), tr("Nenhum controle conectado"));
             ImGui::SameLine();
-            ImGui::TextDisabled("Conecte um controle para atribuir botões.");
+            ImGui::TextDisabled(tr("Conecte um controle para atribuir botões."));
         }
         // Controller L/R (shoulders) switch tabs; the D-pad stays on the rows.
         if (!capturing_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -254,14 +256,14 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
         if (ImGui::BeginTabBar("##controls_tabs")) {
             const int req = tab_request_;
             tab_request_ = -1;
-            if (ImGui::BeginTabItem("Teclado", nullptr,
+            if (ImGui::BeginTabItem(tr("Teclado"), nullptr,
                                     req == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
                 if (tab_ != 0) focus_first_frames_ = 2;
                 tab_ = 0;
                 draw_table(win, false, style);
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Controle", nullptr,
+            if (ImGui::BeginTabItem(tr("Controle"), nullptr,
                                     req == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
                 if (tab_ != 1) focus_first_frames_ = 2;
                 tab_ = 1;
@@ -274,42 +276,42 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
 
         // Capture prompt (modal: dims the window; the mouse can cancel).
         if (open_capture_popup_) {
-            ImGui::OpenPopup("Nova atribuição");
+            ImGui::OpenPopup(tr("Nova atribuição"));
             open_capture_popup_ = false;
         }
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (ImGui::BeginPopupModal("Nova atribuição", nullptr,
+        if (ImGui::BeginPopupModal(tr("Nova atribuição"), nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize |
                                        ImGuiWindowFlags_NoSavedSettings)) {
             if (!capturing_) {
                 ImGui::CloseCurrentPopup();
             } else {
                 ImGui::Text("%s  \xE2\x80\x94  %s (%s)", input_action_label(cap_action_),
-                            cap_pad_ ? "Controle" : "Teclado",
-                            cap_slot_ == 0 ? "principal" : "alternativa");
+                            cap_pad_ ? tr("Controle") : tr("Teclado"),
+                            cap_slot_ == 0 ? tr("principal") : tr("alternativa"));
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.40f, 1.0f), "%s",
-                                   cap_pad_ ? "Pressione um botão do controle"
-                                            : "Pressione uma tecla");
+                                   cap_pad_ ? tr("Pressione um botão do controle")
+                                            : tr("Pressione uma tecla"));
                 if (!cap_pad_ && !input_action_is_gba(cap_action_))
-                    ImGui::TextDisabled("Pode combinar com Ctrl, Alt ou Shift.");
+                    ImGui::TextDisabled(tr("Pode combinar com Ctrl, Alt ou Shift."));
                 if (cap_pad_)
-                    ImGui::TextDisabled("Botões, direcional, gatilhos e direções dos "
-                                        "analógicos valem.");
+                    ImGui::TextDisabled(tr("Botões, direcional, gatilhos e direções dos "
+                                        "analógicos valem."));
                 ImGui::Spacing();
                 const double left = std::ceil(win.binding_capture_seconds_left());
                 if (cap_pad_) {
                     // Every controller button is assignable here, so only the
                     // keyboard, the mouse or the timeout end the prompt.
-                    ImGui::TextDisabled("Teclado: Esc cancela, Delete limpa  "
-                                        "\xE2\x80\xA2  cancela automaticamente em %.0f s", left);
+                    ImGui::TextDisabled(tr("Teclado: Esc cancela, Delete limpa  "
+                                        "\xE2\x80\xA2  cancela automaticamente em %.0f s"), left);
                 } else {
-                    ImGui::TextDisabled("Esc cancela  \xE2\x80\xA2  Delete limpa  "
-                                        "\xE2\x80\xA2  cancela automaticamente em %.0f s", left);
-                    ImGui::TextDisabled("Qualquer botão do controle também cancela.");
+                    ImGui::TextDisabled(tr("Esc cancela  \xE2\x80\xA2  Delete limpa  "
+                                        "\xE2\x80\xA2  cancela automaticamente em %.0f s"), left);
+                    ImGui::TextDisabled(tr("Qualquer botão do controle também cancela."));
                 }
-                if (ImGui::Button("Cancelar")) win.cancel_binding_capture();
+                if (ImGui::Button(tr("Cancelar"))) win.cancel_binding_capture();
             }
             ImGui::EndPopup();
         }
@@ -322,25 +324,25 @@ void RuntimeControlsWindow::draw(HostWindow& win) {
 void RuntimeControlsWindow::draw_analog(HostWindow& win, bool compact) {
     const float s = win.ui_scale();
     InputBindingSet set = win.input_bindings();
-    if (ImGui::Checkbox("Mover com o analógico esquerdo", &set.analog_move)) {
+    if (ImGui::Checkbox(tr("Mover com o analógico esquerdo"), &set.analog_move)) {
         win.set_input_bindings(set);
-        apply(win, set.analog_move ? "Analógico esquerdo ligado." : "Analógico esquerdo desligado.");
+        apply(win, set.analog_move ? tr("Analógico esquerdo ligado.") : tr("Analógico esquerdo desligado."));
     }
-    tooltip("O analógico esquerdo move o personagem em 8 direções, junto com o "
-            "direcional (os dois funcionam ao mesmo tempo).");
+    tooltip(tr("O analógico esquerdo move o personagem em 8 direções, junto com o "
+            "direcional (os dois funcionam ao mesmo tempo)."));
     ImGui::SameLine();
     ImGui::SetNextItemWidth((compact ? 120.0f : 180.0f) * s);
     float dz = set.analog_deadzone * 100.0f;
     ImGui::BeginDisabled(!set.analog_move);
-    if (ImGui::SliderFloat("Zona morta", &dz, 5.0f, 60.0f, "%.0f%%",
+    if (ImGui::SliderFloat(tr("Zona morta"), &dz, 5.0f, 60.0f, "%.0f%%",
                            ImGuiSliderFlags_AlwaysClamp)) {
         set.analog_deadzone = std::round(dz) / 100.0f;
         win.set_input_bindings(set);   // live; saved when the slider is let go
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) apply(win, "Zona morta salva.");
+    if (ImGui::IsItemDeactivatedAfterEdit()) apply(win, tr("Zona morta salva."));
     ImGui::EndDisabled();
-    tooltip("Quanto o analógico precisa ser inclinado antes de mover o "
-            "personagem. Aumente se ele andar sozinho.");
+    tooltip(tr("Quanto o analógico precisa ser inclinado antes de mover o "
+            "personagem. Aumente se ele andar sozinho."));
 
     // Live stick readout: outer ring, deadzone ring, stick position, and the
     // direction the game would receive.
@@ -352,32 +354,32 @@ void RuntimeControlsWindow::draw_analog(HostWindow& win, bool compact) {
         if (!dir_text.empty()) dir_text += " + ";
         dir_text += t;
     };
-    if (dirs & (1u << kActUp)) add("Cima");
-    if (dirs & (1u << kActDown)) add("Baixo");
-    if (dirs & (1u << kActLeft)) add("Esquerda");
-    if (dirs & (1u << kActRight)) add("Direita");
+    if (dirs & (1u << kActUp)) add(tr("Cima"));
+    if (dirs & (1u << kActDown)) add(tr("Baixo"));
+    if (dirs & (1u << kActLeft)) add(tr("Esquerda"));
+    if (dirs & (1u << kActRight)) add(tr("Direita"));
     const std::string dir_line =
-        std::string("Direção: ") + (dir_text.empty() ? "nenhuma" : dir_text.c_str());
+        tr_fill("Direção: {0}", {dir_text.empty() ? std::string(tr("nenhuma")) : dir_text});
     // Right stick (round 19): the camera peek, its dead zone and its ring.
-    if (ImGui::Checkbox("Mover a câmera com o analógico direito", &set.rstick_camera)) {
+    if (ImGui::Checkbox(tr("Mover a câmera com o analógico direito"), &set.rstick_camera)) {
         win.set_input_bindings(set);
-        apply(win, set.rstick_camera ? "Câmera do analógico direito ligada."
-                                     : "Câmera do analógico direito desligada.");
+        apply(win, set.rstick_camera ? tr("Câmera do analógico direito ligada.")
+                                     : tr("Câmera do analógico direito desligada."));
     }
-    tooltip("Segure o analógico direito para olhar um pouco em volta do personagem "
-            "enquanto explora o mapa; ao soltar, a câmera volta.");
+    tooltip(tr("Segure o analógico direito para olhar um pouco em volta do personagem "
+            "enquanto explora o mapa; ao soltar, a câmera volta."));
     ImGui::SameLine();
     ImGui::SetNextItemWidth((compact ? 120.0f : 180.0f) * s);
     float rdz = set.rstick_deadzone * 100.0f;
     ImGui::BeginDisabled(!set.rstick_camera);
-    if (ImGui::SliderFloat("Zona morta##rstick", &rdz, 5.0f, 60.0f, "%.0f%%",
+    if (ImGui::SliderFloat(tr("Zona morta##rstick"), &rdz, 5.0f, 60.0f, "%.0f%%",
                            ImGuiSliderFlags_AlwaysClamp)) {
         set.rstick_deadzone = std::round(rdz) / 100.0f;
         win.set_input_bindings(set);
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) apply(win, "Zona morta salva.");
+    if (ImGui::IsItemDeactivatedAfterEdit()) apply(win, tr("Zona morta salva."));
     ImGui::EndDisabled();
-    tooltip("Quanto o analógico direito precisa ser inclinado antes de mover a câmera.");
+    tooltip(tr("Quanto o analógico direito precisa ser inclinado antes de mover a câmera."));
     // Live readouts, both sticks side by side on their own row (round 19, the
     // user: the frame-high rings were tiny): outer ring, dead-zone ring, the
     // stick, and what the game does with it (no raw x/y).
@@ -410,11 +412,11 @@ void RuntimeControlsWindow::draw_analog(HostWindow& win, bool compact) {
         // push it sideways)
         const float x0 = ImGui::GetCursorPosX();
         const float col = 2.0f * r + 2.0f * pad + ImGui::GetStyle().ItemSpacing.x +
-                          ImGui::CalcTextSize("Direção: Esquerda + Baixo").x + 32.0f * s;
-        ring(x, y, set.analog_deadzone, dirs != 0, "Analógico esquerdo", dir_line.c_str());
+                          ImGui::CalcTextSize(tr("Direção: Esquerda + Baixo")).x + 32.0f * s;
+        ring(x, y, set.analog_deadzone, dirs != 0, tr("Analógico esquerdo"), dir_line.c_str());
         ImGui::SameLine(x0 + col);
-        ring(rx, ry, set.rstick_deadzone, moving, "Analógico direito",
-             !set.rstick_camera ? "Câmera: desligada" : moving ? "Câmera: movendo" : "Câmera: parada");
+        ring(rx, ry, set.rstick_deadzone, moving, tr("Analógico direito"),
+             !set.rstick_camera ? tr("Câmera: desligada") : moving ? tr("Câmera: movendo") : tr("Câmera: parada"));
     }
     ImGui::Separator();
 }
@@ -434,20 +436,21 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
         pad_binding_display(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, style);
     std::string hint;
     if (pad) {
-        hint = pa + ": atribuir  \xE2\x80\xA2  " + py + ": limpar  \xE2\x80\xA2  " + tabs +
-               ": trocar de aba  \xE2\x80\xA2  " + pb + ": fechar.";
+        hint = tr_fill("{0}: atribuir  \xE2\x80\xA2  {1}: limpar  \xE2\x80\xA2  {2}: trocar de aba  "
+                       "\xE2\x80\xA2  {3}: fechar.", {pa, py, tabs, pb});
     } else {
-        hint = "Clique em um campo e pressione a nova tecla. Para limpar, use Delete ou o "
-               "botão direito do mouse.";
+        hint = tr("Clique em um campo e pressione a nova tecla. Para limpar, use Delete ou o "
+               "botão direito do mouse.");
     }
     // Fixed GBA buttons have no row: say where they are.
     for (int a = 0; a < kActGbaCount; ++a) {
         if (!input_action_fixed(a)) continue;
         const std::string where = pad ? input_action_pad_summary(set, a, style)
                                       : input_action_key_summary(set, a);
-        hint += std::string(" O botão ") + input_action_button_name(a) + " é fixo" +
-                (where.empty() ? std::string(".")
-                               : (pad ? " no " : " na tecla ") + where + ".");
+        hint += tr_fill(where.empty() ? " O botão {0} é fixo."
+                        : pad         ? " O botão {0} é fixo no {1}."
+                                      : " O botão {0} é fixo na tecla {1}.",
+                        {input_action_button_name(a), where});
     }
     // Footer height as measured last frame (buttons, status/conflict line and
     // the wrapped hint); a first estimate before that.
@@ -469,10 +472,10 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
         ImGui::TableSetupScrollFreeze(0, 1);
         const InputPresentation& pres = input_presentation();
         ImGui::TableSetupColumn(pres.name_column_title && *pres.name_column_title
-                                    ? pres.name_column_title : "Ação",
+                                    ? pres.name_column_title : tr("Ação"),
                                 ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableSetupColumn("Principal", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Alternativa", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("Principal"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("Alternativa"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
         // Plain-text header row: TableHeadersRow() would make the headers
         // navigation targets, which only gets in the way of the D-pad.
         ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
@@ -491,8 +494,8 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "%s",
                                    gba ? (pres.gba_section_title && *pres.gba_section_title
-                                              ? pres.gba_section_title : "Botões do GBA")
-                                       : "Atalhos");
+                                              ? pres.gba_section_title : tr("Botões do GBA"))
+                                       : tr("Atalhos"));
                 (gba ? gba_header : hotkeys_header) = true;
             }
             ImGui::TableNextRow();
@@ -553,7 +556,7 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
                     std::fprintf(stderr, "[controls] %s %s slot %d cleared\n",
                                  input_action_ini_key(a), pad ? "controller" : "keyboard",
                                  slot + 1);
-                    apply(win, "Campo limpo.");
+                    apply(win, tr("Campo limpo."));
                 }
                 ImGui::PopID();
             }
@@ -562,16 +565,16 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
     }
 
     const float footer_top = ImGui::GetCursorPosY();
-    if (ImGui::Button(pad ? "Restaurar padrões do controle" : "Restaurar padrões do teclado")) {
+    if (ImGui::Button(pad ? tr("Restaurar padrões do controle") : tr("Restaurar padrões do teclado"))) {
         InputBindingSet next = win.input_bindings();
         if (pad) input_bindings_reset_pad(next);
         else input_bindings_reset_keyboard(next);
         win.set_input_bindings(next);
         std::fprintf(stderr, "[controls] %s defaults restored\n", pad ? "controller" : "keyboard");
-        apply(win, pad ? "Padrões do controle restaurados." : "Padrões do teclado restaurados.");
+        apply(win, pad ? tr("Padrões do controle restaurados.") : tr("Padrões do teclado restaurados."));
     }
     ImGui::SameLine();
-    if (ImGui::Button("Fechar")) close(win);
+    if (ImGui::Button(tr("Fechar"))) close(win);
     const ImVec4 orange(1.0f, 0.62f, 0.35f, 1.0f);
     if (!status_.empty() && now_s() < status_until_) {
         ImGui::SameLine();
@@ -580,14 +583,15 @@ void RuntimeControlsWindow::draw_table(HostWindow& win, bool pad, int style) {
     } else if (conflicts > 0) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(orange, "%d campo%s em conflito (selecione ou passe o mouse "
-                           "para ver)", conflicts, conflicts == 1 ? "" : "s");
+        ImGui::TextColored(orange, conflicts == 1
+                               ? tr("%d campo em conflito (selecione ou passe o mouse para ver)")
+                               : tr("%d campos em conflito (selecione ou passe o mouse para ver)"), conflicts);
     }
     ImGui::PushTextWrapPos(0.0f);
     // The nav-focused slot's conflict, readable without a mouse.
     if (!focused_conflict.empty())
-        ImGui::TextColored(orange, "Campo selecionado: %s", focused_conflict.c_str());
-    ImGui::TextDisabled("%s", hint.c_str());
+        ImGui::TextColored(orange, tr("Campo selecionado: %s"), focused_conflict.c_str());
+    ui_text(hint.c_str(), ImGuiCol_TextDisabled);
     ImGui::PopTextWrapPos();
     footer_h_[pad ? 1 : 0] = ImGui::GetCursorPosY() - footer_top;
     (void)s;

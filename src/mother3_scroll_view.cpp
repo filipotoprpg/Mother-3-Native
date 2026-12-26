@@ -240,10 +240,7 @@ void scroll_view_memory(const ViewMemory& m) {
 }
 
 gbarecomp::PresentFilterFn scroll_view_chain(gbarecomp::PresentFilterFn prev, const char* sha1) {
-    static const char kPtbr[] = "330c62deaf9d285ce316e13a65feb784cec9030f";
-    if (!sha1 || std::strlen(sha1) != sizeof(kPtbr) - 1) return prev;
-    for (std::size_t i = 0; kPtbr[i]; ++i)
-        if (std::tolower(static_cast<unsigned char>(sha1[i])) != kPtbr[i]) return prev;
+    if (!sha1 || !rom_selected()) return prev;
     g_enabled = true;
     g_prev = prev;
     return chain;

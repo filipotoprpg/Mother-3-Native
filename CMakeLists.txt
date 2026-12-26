@@ -185,6 +185,10 @@ function(add_gba_variant TARGET NAME PORT WIN_TITLE GAME_NAME ROM_SHA1 ROM_CRC32
         src/mother3_debug_menu.cpp
         # Ajuda > Verificar atualizações (GitHub releases).
         src/mother3_update.cpp
+        # "Language": Portuguese, English or Japanese, chosen in the menu bar.
+        src/mother3_language.cpp
+        src/mother3_rom_font.cpp
+        src/mother3_save_names.cpp
         # The installed "Mother 3" font in the menu bar, accents from the ROM (round 36).
         src/mother3_ui_font.cpp
         # Separate music / sound-effect volumes (round 18; TrkVolPitSet seam).
@@ -288,6 +292,12 @@ function(add_gba_variant TARGET NAME PORT WIN_TITLE GAME_NAME ROM_SHA1 ROM_CRC32
     endif()
     set_source_files_properties(src/mother3_update.cpp PROPERTIES
         COMPILE_DEFINITIONS "MOTHER3_VERSION=\"${MOTHER3_VERSION}\"")
+
+    # The code of the other languages beside the Portuguese one
+    # (tools/share_languages.py, run by build.ps1 -Regen).
+    if(EXISTS "${VARIANT_DIR}/generated/ja_recompiled.h")
+        target_compile_definitions(${TARGET} PRIVATE MOTHER3_ALL_LANGUAGES=1)
+    endif()
 
     target_compile_definitions(${TARGET} PRIVATE
         GBARECOMP_DEFAULT_DEBUG_PORT=${PORT}

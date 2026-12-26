@@ -11681,7 +11681,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                              }), pieces.end());
             }
         }
-        // (round 35, the user's secret room) Room 61 (the secret room, mother3_secret_room.cpp):
+        // (round 35, the port's own room: petals of the tree blowing
+        // this way) Room 61:
         // petals leave the pink tree's crown and drift right, wobbling and
         // tumbling, until they are past the room. 8x8 pieces of our own tiles in
         // the tree's own colours (BG palette bank 8). MOTHER3_WS_PETALS=0: off.

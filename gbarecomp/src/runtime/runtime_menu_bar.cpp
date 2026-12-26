@@ -9,6 +9,8 @@
 #include "input_bindings.h"
 #include "recomp_runtime_ui.h"   // RecompRuntimeUiItem (game-contributed items)
 #include "runtime.h"
+#include "ui_text.h"
+#include "ui_wrap.h"
 #include "view_config.h"
 
 #include "imgui.h"
@@ -76,7 +78,7 @@ void help_marker(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-        ImGui::TextUnformatted(text);
+        ui_text(text);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
@@ -89,7 +91,9 @@ void RuntimeMenuBar::attach(HostWindow& window, MenuBarHooks hooks) {
     hooks_ = std::move(hooks);
     boot_time_ = now_s();
     bool font_ok = hooks_.font_pixel_glyph && hooks_.font_pixel_em > 0 &&
-                   win_->load_ui_pixel_font(hooks_.font_pixel_em, hooks_.font_pixel_glyph);
+                   win_->load_ui_pixel_font(hooks_.font_pixel_em, hooks_.font_pixel_glyph,
+                                             hooks_.font_characters ? hooks_.font_characters() : std::string(),
+                                             hooks_.font_pixel_scale);
     if (!font_ok && !hooks_.font_path.empty())
         font_ok = win_->load_ui_font(hooks_.font_path.c_str(), 17.0f);
     if (!font_ok)
@@ -106,17 +110,15 @@ void RuntimeMenuBar::attach(HostWindow& window, MenuBarHooks hooks) {
 
 std::string RuntimeMenuBar::open_hint() const {
     const InputBindingSet& set = win_->input_bindings();
-    const std::string keys = input_action_key_summary(set, kActToggleMenu, " ou ");
+    const std::string keys = input_action_key_summary(set, kActToggleMenu, tr(" ou "));
     const std::string pad = win_->controller_connected()
-        ? input_action_pad_summary(set, kActToggleMenu, win_->controller_style(), " ou ")
+        ? input_action_pad_summary(set, kActToggleMenu, win_->controller_style(), tr(" ou "))
         : std::string();
     if (keys.empty() && pad.empty())
-        return "Leve o mouse ao topo da janela para abrir o menu";
-    std::string out = "Pressione ";
-    if (keys.empty()) out += pad + " no controle";
-    else if (pad.empty()) out += keys;
-    else out += keys + ", ou " + pad + " no controle,";
-    return out + " para abrir o menu";
+        return tr("Leve o mouse ao topo da janela para abrir o menu");
+    if (keys.empty()) return tr_fill("Pressione {0} no controle para abrir o menu", {pad});
+    if (pad.empty()) return tr_fill("Pressione {0} para abrir o menu", {keys});
+    return tr_fill("Pressione {0}, ou {1} no controle, para abrir o menu", {keys, pad});
 }
 
 std::string RuntimeMenuBar::shortcut(int action) const {
@@ -161,14 +163,14 @@ void RuntimeMenuBar::draw_button_code(float wrap_w) const {
         for (std::size_t i = 0; i < hooks_.button_code_length; ++i) used = used || hooks_.button_code[i] == a;
         if (!used) continue;
         const std::string name = input_action_button_name(a);
-        if (const std::string k = input_action_key_summary(set, a, " ou "); !k.empty())
+        if (const std::string k = input_action_key_summary(set, a, tr(" ou ")); !k.empty())
             keys += (keys.empty() ? "" : ", ") + name + " = " + k;
         if (!win_->controller_connected()) continue;
-        if (const std::string p = input_action_pad_summary(set, a, win_->controller_style(), " ou "); !p.empty() && p != name)
+        if (const std::string p = input_action_pad_summary(set, a, win_->controller_style(), tr(" ou ")); !p.empty() && p != name)
             pads += (pads.empty() ? "" : ", ") + name + " = " + p;
     }
-    if (!pads.empty()) ImGui::TextDisabled("No seu controle: %s.", pads.c_str());
-    if (!keys.empty()) ImGui::TextDisabled("No teclado: setas, %s.", keys.c_str());
+    if (!pads.empty()) ImGui::TextDisabled(tr("No seu controle: %s."), pads.c_str());
+    if (!keys.empty()) ImGui::TextDisabled(tr("No teclado: setas, %s."), keys.c_str());
 }
 
 void RuntimeMenuBar::load_settings() {
@@ -357,7 +359,7 @@ void RuntimeMenuBar::ask_reset() {
 }
 
 void RuntimeMenuBar::draw_reset_confirm() {
-    static const char* kPopup = "Reiniciar jogo###reset_confirm";
+    const char* const kPopup = tr("Reiniciar jogo###reset_confirm");
     if (reset_confirm_request_) {
         reset_confirm_request_ = false;
         reset_confirm_cancel_ = false;
@@ -376,23 +378,23 @@ void RuntimeMenuBar::draw_reset_confirm() {
                                ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoMove)) {
-        const char* question = "Reiniciar o jogo? O progresso não salvo será perdido.";
+        const char* question = tr("Reiniciar o jogo? O progresso não salvo será perdido.");
         const float room = display.x - 48.0f * s;   // (round 44) two lines in a small window
         if (ImGui::CalcTextSize(question).x > room) {
             ImGui::PushTextWrapPos(room);
-            ImGui::TextUnformatted(question);
+            ui_text(question);
             ImGui::PopTextWrapPos();
         } else {
             ImGui::TextUnformatted(question);
         }
         ImGui::Spacing();
-        const float bw = std::max(ImGui::CalcTextSize("Sim").x,
-                                  ImGui::CalcTextSize("Não").x) + 56.0f * s;
+        const float bw = std::max(ImGui::CalcTextSize(tr("Sim")).x,
+                                  ImGui::CalcTextSize(tr("Não")).x) + 56.0f * s;
         const float total = bw * 2.0f + ImGui::GetStyle().ItemSpacing.x;
         const float avail = ImGui::GetContentRegionAvail().x;
         if (avail > total)
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - total) * 0.5f);
-        if (ImGui::Button("Sim", ImVec2(bw, 0.0f))) confirm = true;
+        if (ImGui::Button(tr("Sim"), ImVec2(bw, 0.0f))) confirm = true;
         // Keyboard/controller: start on "Sim" (ImGui's own nav init may not
         // run when the dialog opened with the bar hidden).
         if (reset_focus_frames_ > 0 && --reset_focus_frames_ == 0) {
@@ -400,7 +402,7 @@ void RuntimeMenuBar::draw_reset_confirm() {
             if (reset_confirm_nav_) ImGui::SetNavCursorVisible(true);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Não", ImVec2(bw, 0.0f))) cancel = true;
+        if (ImGui::Button(tr("Não"), ImVec2(bw, 0.0f))) cancel = true;
         // Controller B backs out (ImGui never closes a modal by itself).
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) cancel = true;
         if (confirm || cancel) ImGui::CloseCurrentPopup();
@@ -522,11 +524,11 @@ void RuntimeMenuBar::draw_video_view_items() {
     const float s = win_->ui_scale();
     const int cur = std::clamp(aspect_, 0, kViewAspectCount - 1);
     char aspect_label[96];
-    std::snprintf(aspect_label, sizeof(aspect_label), "Proporção: %s###aspect",
-                  kAspectLabels[cur]);
+    std::snprintf(aspect_label, sizeof(aspect_label), tr("Proporção: %s###aspect"),
+                  tr(kAspectLabels[cur]));
     if (ImGui::BeginMenu(aspect_label)) {
         for (int a = 0; a < kViewAspectCount; ++a) {
-            if (ImGui::MenuItem(kAspectLabels[a], kAspectNotes[a], aspect_ == a)) {
+            if (ImGui::MenuItem(tr(kAspectLabels[a]), tr(kAspectNotes[a]), aspect_ == a)) {
                 aspect_ = a;
                 apply_view();
                 mark_dirty(kKeyAspect);
@@ -534,26 +536,26 @@ void RuntimeMenuBar::draw_video_view_items() {
         }
         ImGui::EndMenu();
     }
-    help_marker("Formato da imagem. Original é a tela do GBA; 16:9 mostra mais do "
-                "mundo dos lados; os formatos mais largos podem causar falhas visuais.");
+    help_marker(tr("Formato da imagem. Original é a tela do GBA; 16:9 mostra mais do "
+                "mundo dos lados; os formatos mais largos podem causar falhas visuais."));
     // Zoom: three stops (the nearest one shows a zoom from an older config).
     int zi = 0;
     for (int i = 1; i < 3; ++i)
         if (std::fabs(zoom_ - kZoomStops[i]) < std::fabs(zoom_ - kZoomStops[zi])) zi = i;
     char zlabel[64];
-    std::snprintf(zlabel, sizeof(zlabel), "%s (%.2fx)", kZoomNames[zi], static_cast<double>(kZoomStops[zi]));
-    for (char* c = zlabel; *c; ++c) if (*c == '.') *c = ',';
+    std::snprintf(zlabel, sizeof(zlabel), "%s (%.2fx)", tr(kZoomNames[zi]), static_cast<double>(kZoomStops[zi]));
+    for (char* c = zlabel; *c; ++c) if (*c == '.') *c = *tr(",");   // (the decimal sign)
     ImGui::SetNextItemWidth(200.0f * s);
     int zn = zi;
-    if (ImGui::SliderInt("Zoom", &zn, 0, 2, zlabel, ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput) &&
+    if (ImGui::SliderInt(tr("Zoom"), &zn, 0, 2, zlabel, ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput) &&
         zn != zi) {
         zoom_ = kZoomStops[zn];
         apply_view();
         mark_dirty(kKeyZoom);
     }
-    help_marker("Afasta a câmera para mostrar mais do mundo. Distante pode causar "
-                "falhas visuais.");
-    if (zi == 2) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Pode causar falhas visuais");
+    help_marker(tr("Afasta a câmera para mostrar mais do mundo. Distante pode causar "
+                "falhas visuais."));
+    if (zi == 2) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), tr("Pode causar falhas visuais"));
     // (no resolution readouts: nothing a player acts on)
 }
 
@@ -586,14 +588,14 @@ void RuntimeMenuBar::draw_game_extras() {
     const bool sectioned = game_extras_sectioned();
     if (!sectioned) {
         ImGui::Separator();
-        ImGui::TextDisabled("Opções do jogo");
+        ImGui::TextDisabled(tr("Opções do jogo"));
     }
     const char* cur_section = nullptr;
     for (std::size_t i = 0; i < hooks_.extra_item_count; ++i) {
         const RecompRuntimeUiItem& it = items[i];
         if (sectioned && it.section && it.section[0] &&
             (!cur_section || std::strcmp(cur_section, it.section) != 0)) {
-            ImGui::SeparatorText(it.section);
+            ImGui::SeparatorText(tr(it.section));
             cur_section = it.section;
         }
         if (!it.key || !it.label) continue;
@@ -603,7 +605,7 @@ void RuntimeMenuBar::draw_game_extras() {
         ImGui::PushID(static_cast<int>(i));
         switch (it.type) {
             case RECOMP_RUNTIME_UI_BOOL:
-                if (ImGui::MenuItem(it.label, nullptr, have && v != 0, enabled) &&
+                if (ImGui::MenuItem(tr(it.label), nullptr, have && v != 0, enabled) &&
                     hooks_.extra_set) {
                     hooks_.extra_set(it.key, v != 0 ? 0 : 1);
                     if (hooks_.extra_persist_keys && hooks_.extra_persist_keys[i] &&
@@ -614,7 +616,7 @@ void RuntimeMenuBar::draw_game_extras() {
             case RECOMP_RUNTIME_UI_INT: {
                 ImGui::BeginDisabled(!enabled);
                 ImGui::SetNextItemWidth(200.0f * s);
-                if (ImGui::SliderInt(it.label, &v, it.minimum, it.maximum, "%d",
+                if (ImGui::SliderInt(tr(it.label), &v, it.minimum, it.maximum, "%d",
                                      ImGuiSliderFlags_AlwaysClamp) &&
                     hooks_.extra_set)
                     hooks_.extra_set(it.key, v);
@@ -622,12 +624,12 @@ void RuntimeMenuBar::draw_game_extras() {
                 break;
             }
             case RECOMP_RUNTIME_UI_CHOICE:
-                if (ImGui::BeginMenu(it.label, enabled)) {
+                if (ImGui::BeginMenu(tr(it.label), enabled)) {
                     for (std::size_t c = 0; c < it.choice_count; ++c) {
                         const int value = it.choice_values
                             ? it.choice_values[c]
                             : it.minimum + static_cast<int>(c);
-                        if (ImGui::MenuItem(it.choices[c], nullptr, have && v == value) &&
+                        if (ImGui::MenuItem(tr(it.choices[c]), nullptr, have && v == value) &&
                             hooks_.extra_set)
                             hooks_.extra_set(it.key, value);
                     }
@@ -635,15 +637,15 @@ void RuntimeMenuBar::draw_game_extras() {
                 }
                 break;
             case RECOMP_RUNTIME_UI_ACTION:
-                if (ImGui::MenuItem(it.label, nullptr, false, enabled) && hooks_.extra_action)
+                if (ImGui::MenuItem(tr(it.label), nullptr, false, enabled) && hooks_.extra_action)
                     hooks_.extra_action(it.key);
                 break;
             default:
                 // Free-text items have no in-bar editor yet.
-                ImGui::TextDisabled("%s (edite em config.ini)", it.label);
+                ImGui::TextDisabled(tr("%s (edite em config.ini)"), tr(it.label));
                 break;
         }
-        if (it.description && *it.description) help_marker(it.description);
+        if (it.description && *it.description) help_marker(tr(it.description));
         ImGui::PopID();
     }
 }
@@ -678,9 +680,10 @@ void RuntimeMenuBar::draw_menus() {
     const bool game_menu = hooks_.game_menu_title && *hooks_.game_menu_title && hooks_.game_menu_draw;
     int folded_from = 99;   // index of the first menu inside "Mais"
     {
-        std::vector<const char*> titles = {"Jogo", "Vídeo", "Áudio", "Controles", "Melhorias"};
-        if (game_menu) titles.push_back(hooks_.game_menu_title);
-        titles.push_back("Ajuda");
+        std::vector<const char*> titles = {tr("Jogo"), tr("Vídeo"), tr("Áudio"), tr("Controles"), tr("Melhorias")};
+        if (game_menu) titles.push_back(tr(hooks_.game_menu_title));
+        titles.push_back(tr("Ajuda"));
+        if (hooks_.game_last_menu_title) titles.push_back(hooks_.game_last_menu_title);
         const float gap = 2.0f * ImGui::GetStyle().ItemSpacing.x;   // BeginMenu's own advance
         auto width = [&](const char* t) { return ImGui::CalcTextSize(t, nullptr, true).x + gap; };
         float room = ImGui::GetWindowWidth() - ImGui::GetCursorPosX();
@@ -689,7 +692,7 @@ void RuntimeMenuBar::draw_menus() {
         float used = 0.0f;
         for (const char* t : titles) used += width(t);
         if (used > room) {
-            used = width("Mais");
+            used = width(tr("Mais"));
             folded_from = 0;
             while (folded_from + 1 < static_cast<int>(titles.size()) &&
                    used + width(titles[static_cast<std::size_t>(folded_from)]) <= room)
@@ -722,7 +725,7 @@ void RuntimeMenuBar::draw_menus() {
         const int idx = menu_index++;
         if (idx > folded_from) return more_open && folded_menu(label, idx);
         const bool more = idx == folded_from;
-        const bool open = ImGui::BeginMenu(more ? "Mais" : label);
+        const bool open = ImGui::BeginMenu(more ? tr("Mais") : label);
         if (open) {
             last_open_menu_ = idx;
         } else if (focus_frames_ > 0 && focus_target_ == idx) {
@@ -751,47 +754,47 @@ void RuntimeMenuBar::draw_menus() {
     };
 
     // ---- Jogo -----------------------------------------------------------
-    const bool jogo_open = top_menu("Jogo");
+    const bool jogo_open = top_menu(tr("Jogo"));
     if (jogo_open) {
         // [controls] "Voltar ao jogo" replaces the settings modal's Resume.
-        if (ImGui::MenuItem("Voltar ao jogo", shortcut(kActToggleMenu).c_str()))
+        if (ImGui::MenuItem(tr("Voltar ao jogo"), shortcut(kActToggleMenu).c_str()))
             win_->set_menu_bar_visible(false);
         ImGui::Separator();
         if (hooks_.host_paused) {
             const bool paused = *hooks_.host_paused;
-            if (ImGui::MenuItem(paused ? "Continuar" : "Pausar",
+            if (ImGui::MenuItem(paused ? tr("Continuar") : tr("Pausar"),
                                 shortcut(kActPause).c_str()))
                 *hooks_.host_paused = !paused;
-            help_marker("Mantém o jogo pausado até você escolher Continuar.");
+            help_marker(tr("Mantém o jogo pausado até você escolher Continuar."));
         }
-        if (ImGui::MenuItem("Pausar quando o menu estiver aberto", nullptr,
+        if (ImGui::MenuItem(tr("Pausar quando o menu estiver aberto"), nullptr,
                             pause_on_menu_)) {
             pause_on_menu_ = !pause_on_menu_;
             mark_dirty(kKeyPauseOnMenu);
         }
         ImGui::Separator();
         if (hooks_.request_reset) {
-            if (ImGui::MenuItem("Reiniciar jogo", shortcut(kActResetGame).c_str()))
+            if (ImGui::MenuItem(tr("Reiniciar jogo"), shortcut(kActResetGame).c_str()))
                 ask_reset();
-            help_marker("Volta à tela de título. O progresso não salvo será perdido.");
+            help_marker(tr("Volta à tela de título. O progresso não salvo será perdido."));
         }
-        if (ImGui::MenuItem("Sair", "Alt+F4") && hooks_.request_quit)
+        if (ImGui::MenuItem(tr("Sair"), "Alt+F4") && hooks_.request_quit)
             hooks_.request_quit();
         end_menu();
     }
 
     // ---- Vídeo ------------------------------------------------------------
-    if (top_menu("Vídeo")) {
+    if (top_menu(tr("Vídeo"))) {
         const int fs = win_->fullscreen();
         // One switch: full screen is the borderless desktop mode (fast to
         // switch, other windows and overlays keep working).
-        if (ImGui::MenuItem("Tela cheia", shortcut(kActFullscreen).c_str(), fs != 0)) {
+        if (ImGui::MenuItem(tr("Tela cheia"), shortcut(kActFullscreen).c_str(), fs != 0)) {
             win_->set_fullscreen(fs != 0 ? 0 : 1);
             if (hooks_.fullscreen_on_mode) *hooks_.fullscreen_on_mode = 1;
             mark_dirty(kKeyFullscreen);
         }
         const int cur_scale = win_->window_scale();
-        if (ImGui::BeginMenu("Escala da janela", fs == 0)) {
+        if (ImGui::BeginMenu(tr("Escala da janela"), fs == 0)) {
             for (int sc = 1; sc <= 8; ++sc) {
                 char label[8];
                 std::snprintf(label, sizeof(label), "%dx", sc);
@@ -802,7 +805,7 @@ void RuntimeMenuBar::draw_menus() {
             }
             ImGui::EndMenu();
         }
-        if (fs != 0) help_marker("Disponível apenas no modo janela.");
+        if (fs != 0) help_marker(tr("Disponível apenas no modo janela."));
         // Aspect ratio and zoom (formerly the separate Widescreen menu).
         ImGui::Separator();
         draw_video_view_items();
@@ -820,49 +823,49 @@ void RuntimeMenuBar::draw_menus() {
                 help_marker(hooks_.hd_screens_help.empty() ? hooks_.hd_screens_label.c_str()
                                                            : hooks_.hd_screens_help.c_str());
             else
-                help_marker("As imagens em HD não estão disponíveis nesta instalação.");
+                help_marker(tr("As imagens em HD não estão disponíveis nesta instalação."));
         }
         const bool linear = win_->linear_filter();
-        if (ImGui::MenuItem("Filtro linear", nullptr, linear)) {
+        if (ImGui::MenuItem(tr("Filtro linear"), nullptr, linear)) {
             win_->set_linear_filter(!linear);
             mark_dirty(kKeyLinear);
         }
-        help_marker("Suaviza a imagem ao ampliar. Desligado, os pixels ficam nítidos.");
-        if (ImGui::BeginMenu("Modo de cor")) {
+        help_marker(tr("Suaviza a imagem ao ampliar. Desligado, os pixels ficam nítidos."));
+        if (ImGui::BeginMenu(tr("Modo de cor"))) {
             const int cur = win_->screen_kind();
             for (int k = 0; k < 5; ++k) {
-                if (ImGui::MenuItem(kScreenLabels[k], nullptr, cur == k)) {
+                if (ImGui::MenuItem(tr(kScreenLabels[k]), nullptr, cur == k)) {
                     win_->set_screen_kind(k);
                     mark_dirty(kKeyScreen);
                 }
             }
             ImGui::EndMenu();
         }
-        help_marker("Simula as cores da tela de cada modelo de Game Boy Advance.");
+        help_marker(tr("Simula as cores da tela de cada modelo de Game Boy Advance."));
         const bool integer = win_->integer_scaling();
-        if (ImGui::MenuItem("Escala inteira", nullptr, integer)) {
+        if (ImGui::MenuItem(tr("Escala inteira"), nullptr, integer)) {
             win_->set_integer_scaling(!integer);
             mark_dirty(kKeyInteger);
         }
-        help_marker("Amplia a imagem só em múltiplos inteiros, para todos os pixels "
-                    "terem o mesmo tamanho. Pode deixar bordas pretas em volta.");
+        help_marker(tr("Amplia a imagem só em múltiplos inteiros, para todos os pixels "
+                    "terem o mesmo tamanho. Pode deixar bordas pretas em volta."));
         {
             static const char* kEffects[3] = {"Nenhum", "Linhas de tela CRT", "Grade de tela LCD"};
             const int fx = std::clamp(win_->screen_effect(), 0, 2);
             char fx_label[96];
-            std::snprintf(fx_label, sizeof(fx_label), "Efeito de tela: %s###screen_fx", kEffects[fx]);
+            std::snprintf(fx_label, sizeof(fx_label), tr("Efeito de tela: %s###screen_fx"), tr(kEffects[fx]));
             if (ImGui::BeginMenu(fx_label)) {
                 for (int k = 0; k < 3; ++k) {
-                    if (ImGui::MenuItem(kEffects[k], nullptr, fx == k)) {
+                    if (ImGui::MenuItem(tr(kEffects[k]), nullptr, fx == k)) {
                         win_->set_screen_effect(k);
                         mark_dirty(kKeyEffect);
                     }
                 }
                 ImGui::EndMenu();
             } else {
-                help_marker("Simula as linhas de uma TV de tubo (CRT) ou a grade de pixels "
+                help_marker(tr("Simula as linhas de uma TV de tubo (CRT) ou a grade de pixels "
                             "da tela do GBA (LCD). Aparece quando a imagem está ampliada "
-                            "pelo menos 2 vezes.");
+                            "pelo menos 2 vezes."));
             }
         }
         if (win_->vsync_supported()) {
@@ -871,11 +874,11 @@ void RuntimeMenuBar::draw_menus() {
                 win_->set_vsync(!vs);
                 mark_dirty(kKeyVsync);
             }
-            help_marker("Sincroniza a imagem com o monitor e evita cortes na tela.");
+            help_marker(tr("Sincroniza a imagem com o monitor e evita cortes na tela."));
             // shown on only while it can work (it rides on VSync); turning it
             // on turns VSync on too
             const bool sm = win_->smooth_motion() && win_->vsync();
-            if (ImGui::MenuItem("Movimento suave", nullptr, sm)) {
+            if (ImGui::MenuItem(tr("Movimento suave"), nullptr, sm)) {
                 win_->set_smooth_motion(!sm);
                 mark_dirty(kKeySmooth);
                 if (!sm && !win_->vsync()) {
@@ -883,12 +886,12 @@ void RuntimeMenuBar::draw_menus() {
                     mark_dirty(kKeyVsync);
                 }
             }
-            help_marker("Acompanha o ritmo do monitor de 60 Hz para tirar os pequenos engasgos ao andar e "
-                        "correr. O jogo fica 0,5% mais rápido, imperceptível. Liga o VSync.");
+            help_marker(tr("Acompanha o ritmo do monitor de 60 Hz para tirar os pequenos engasgos ao andar e "
+                        "correr. O jogo fica 0,5% mais rápido, imperceptível. Liga o VSync."));
         }
         ImGui::Separator();
         const bool fps = win_->fps_readout();
-        if (ImGui::MenuItem("Mostrar FPS", shortcut(kActShowFps).c_str(), fps)) {
+        if (ImGui::MenuItem(tr("Mostrar FPS"), shortcut(kActShowFps).c_str(), fps)) {
             win_->set_fps_readout(!fps);
             mark_dirty(kKeyShowFps);
         }
@@ -896,10 +899,10 @@ void RuntimeMenuBar::draw_menus() {
     }
 
     // ---- Áudio ------------------------------------------------------------
-    if (top_menu("Áudio")) {
+    if (top_menu(tr("Áudio"))) {
         int vol = win_->volume();
         ImGui::SetNextItemWidth(200.0f * s);
-        if (ImGui::SliderInt("Volume geral", &vol, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (ImGui::SliderInt(tr("Volume geral"), &vol, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
             win_->set_volume(vol);
             mark_dirty(kKeyVolume);
         }
@@ -907,7 +910,7 @@ void RuntimeMenuBar::draw_menus() {
         if (hooks_.game_audio_draw) hooks_.game_audio_draw();
         ImGui::Separator();
         const bool muted = win_->muted();
-        if (ImGui::MenuItem("Sem som", nullptr, muted)) {
+        if (ImGui::MenuItem(tr("Sem som"), nullptr, muted)) {
             win_->set_muted(!muted);
             mark_dirty(kKeyMute);
         }
@@ -915,8 +918,8 @@ void RuntimeMenuBar::draw_menus() {
     }
 
     // ---- Controles ([controls]) -----------------------------------------
-    if (top_menu("Controles")) {
-        if (ImGui::MenuItem("Configurar controles")) {
+    if (top_menu(tr("Controles"))) {
+        if (ImGui::MenuItem(tr("Configurar controles"))) {
             // Chosen with the controller (nav activation from the pad):
             // start on the "Controle" tab.
             const bool from_pad = GImGui->NavActivateId != 0 &&
@@ -930,7 +933,7 @@ void RuntimeMenuBar::draw_menus() {
         const auto pads = win_->controllers();
         if (!pads.empty()) {
             ImGui::Separator();
-            if (ImGui::BeginMenu("Controle ativo")) {
+            if (ImGui::BeginMenu(tr("Controle ativo"))) {
                 int n = 0;
                 for (const auto& p : pads) {
                     char label[160];
@@ -943,32 +946,32 @@ void RuntimeMenuBar::draw_menus() {
                 }
                 ImGui::EndMenu();
             } else {
-                help_marker("Escolhe qual controle é usado no jogo.");
+                help_marker(tr("Escolhe qual controle é usado no jogo."));
             }
             const bool pad_auto = win_->controller_auto_switch();
-            if (ImGui::MenuItem("Trocar de controle automaticamente", nullptr, pad_auto)) {
+            if (ImGui::MenuItem(tr("Trocar de controle automaticamente"), nullptr, pad_auto)) {
                 win_->set_controller_auto_switch(!pad_auto);
                 mark_dirty(kKeyPadAuto);
             }
-            help_marker("Apertar um botão em outro controle faz dele o controle usado no jogo.");
+            help_marker(tr("Apertar um botão em outro controle faz dele o controle usado no jogo."));
         }
         end_menu();
     }
 
     // ---- Melhorias --------------------------------------------------------
-    if (top_menu("Melhorias")) {
+    if (top_menu(tr("Melhorias"))) {
         // A game with sections: its options first, the engine's below their
         // own heading.
         const bool sectioned = game_extras_sectioned();
         if (sectioned) {
             draw_game_extras();
-            if (hooks_.gyro_sensitivity) ImGui::SeparatorText("Sensor de movimento");
+            if (hooks_.gyro_sensitivity) ImGui::SeparatorText(tr("Sensor de movimento"));
         }
         if (hooks_.gyro_sensitivity) {
             // [controls] The settings modal's motion-sensitivity row.
             float g = *hooks_.gyro_sensitivity;
             ImGui::SetNextItemWidth(200.0f * s);
-            if (ImGui::SliderFloat("Sensibilidade do giroscópio", &g, 0.25f, 4.0f, "%.2fx",
+            if (ImGui::SliderFloat(tr("Sensibilidade do giroscópio"), &g, 0.25f, 4.0f, "%.2fx",
                                    ImGuiSliderFlags_AlwaysClamp))
                 *hooks_.gyro_sensitivity = std::round(g * 4.0f) / 4.0f;
         }
@@ -977,16 +980,21 @@ void RuntimeMenuBar::draw_menus() {
     }
 
     // ---- The game's own menu (RunOptions::ui_game_menu_*) -------------------
-    if (game_menu && top_menu(hooks_.game_menu_title)) {
+    if (game_menu && top_menu(tr(hooks_.game_menu_title))) {
         hooks_.game_menu_draw();
         end_menu();
     }
 
     // ---- Ajuda ------------------------------------------------------------
-    if (top_menu("Ajuda")) {
-        if (ImGui::MenuItem("Atalhos e controles")) show_shortcuts_ = true;
+    if (top_menu(tr("Ajuda"))) {
+        if (ImGui::MenuItem(tr("Atalhos e controles"))) show_shortcuts_ = true;
         if (hooks_.game_help_draw) hooks_.game_help_draw();
-        if (ImGui::MenuItem("Sobre")) show_about_ = true;
+        if (ImGui::MenuItem(tr("Sobre"))) show_about_ = true;
+        end_menu();
+    }
+    // ---- the game's own last menu -----------------------------------------
+    if (hooks_.game_last_menu_title && hooks_.game_last_menu_draw && top_menu(hooks_.game_last_menu_title)) {
+        hooks_.game_last_menu_draw();
         end_menu();
     }
     if (more_open) ImGui::EndMenu();
@@ -1005,7 +1013,7 @@ void RuntimeMenuBar::draw_menus() {
         const bool paused = wants_pause() || (hooks_.host_paused && *hooks_.host_paused);
         const char* game_status = hooks_.game_status ? hooks_.game_status() : nullptr;
         std::string right = game_status && *game_status ? std::string(game_status) : std::string();
-        if (paused) right += (right.empty() ? "" : "  \xE2\x80\xA2  ") + std::string("Jogo pausado");
+        if (paused) right += (right.empty() ? "" : "  \xE2\x80\xA2  ") + std::string(tr("Jogo pausado"));
         const float w = ImGui::CalcTextSize(right.c_str()).x;
         const float x = right_end - w - 12.0f * s;
         float status_x = right_end;
@@ -1061,9 +1069,9 @@ void RuntimeMenuBar::draw_menus() {
                     dl->AddLine(ImVec2(c.x - g, c.y + g), ImVec2(c.x + g, c.y - g), col, t);
                 }
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", kind == 0 ? "Minimizar"
-                                            : kind == 1 ? (win_->window_maximized() ? "Restaurar" : "Maximizar")
-                                                        : "Fechar");
+                    ImGui::SetTooltip("%s", kind == 0 ? tr("Minimizar")
+                                            : kind == 1 ? (win_->window_maximized() ? tr("Restaurar") : tr("Maximizar"))
+                                                        : tr("Fechar"));
                 return hit;
             };
             if (wbutton("##win_min", 0, buttons_x)) win_->minimize_window();
@@ -1086,7 +1094,7 @@ void RuntimeMenuBar::draw_help_windows() {
                                 ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSizeConstraints(
             ImVec2(0.0f, 0.0f), ImVec2(display.x - 24.0f * s, display.y - 24.0f * s));
-        if (ImGui::Begin("Atalhos e controles", &show_shortcuts_,
+        if (ImGui::Begin(tr("Atalhos e controles"), &show_shortcuts_,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_AlwaysAutoResize)) {
             // [controls] Built from the live bindings, so it always matches
@@ -1116,14 +1124,14 @@ void RuntimeMenuBar::draw_help_windows() {
                 // Next to its name: the buttons the game keeps fixed (no
                 // row in Configurar controles).
                 if (input_action_fixed(a))
-                    r.note = std::string("botão ") + input_action_button_name(a) + " fixo";
+                    r.note = tr_fill("botão {0} fixo", {input_action_button_name(a)});
                 r.key = input_action_key_summary(set, a);
                 if (r.key.empty()) r.key = none;
                 if (pad) {
                     r.pad = input_action_pad_summary(set, a, style);
                     if ((a == kActUp || a == kActDown || a == kActLeft || a == kActRight) &&
                         set.analog_move)
-                        r.pad += r.pad.empty() ? "Analógico esq." : " / analógico esq.";
+                        r.pad += r.pad.empty() ? tr("Analógico esq.") : tr(" / analógico esq.");
                     if (r.pad.empty()) r.pad = none;
                 }
                 rows.push_back(std::move(r));
@@ -1131,15 +1139,15 @@ void RuntimeMenuBar::draw_help_windows() {
             static const char* kFixed[][2] = {
                 {"Mostrar a barra com o mouse", "Topo da janela"},
             };
-            for (const auto& f : kFixed) rows.push_back({f[0], "", f[1], pad ? none : ""});
+            for (const auto& f : kFixed) rows.push_back({tr(f[0]), "", tr(f[1]), pad ? none : ""});
             // (round 36) With a big UI font the Controle column wraps when the
             // table would be wider than the window allows.
             float pad_wrap = 0.0f;   // 0: no wrap
             float col[3] = {0.0f, 0.0f, 0.0f};   // (round 44) small window: every column wraps
             {
                 const ImGuiStyle& st = ImGui::GetStyle();
-                float w0 = ImGui::CalcTextSize("Ação").x, w1 = ImGui::CalcTextSize("Teclado").x,
-                      w2 = ImGui::CalcTextSize("Controle").x;
+                float w0 = ImGui::CalcTextSize(tr("Ação")).x, w1 = ImGui::CalcTextSize(tr("Teclado")).x,
+                      w2 = ImGui::CalcTextSize(tr("Controle")).x;
                 for (const Row& r : rows) {
                     float l = ImGui::CalcTextSize(r.label.c_str()).x;
                     if (!r.note.empty()) l += st.ItemSpacing.x + ImGui::CalcTextSize(r.note.c_str()).x;
@@ -1168,10 +1176,10 @@ void RuntimeMenuBar::draw_help_windows() {
                 const bool wrap = col[0] > 0.0f;
                 if (wrap) pad_wrap = col[2];
                 const ImGuiTableColumnFlags fixed = wrap ? ImGuiTableColumnFlags_WidthFixed : 0;
-                ImGui::TableSetupColumn("Ação", fixed, col[0]);
-                ImGui::TableSetupColumn("Teclado", fixed, col[1]);
+                ImGui::TableSetupColumn(tr("Ação"), fixed, col[0]);
+                ImGui::TableSetupColumn(tr("Teclado"), fixed, col[1]);
                 if (pad)
-                    ImGui::TableSetupColumn("Controle",
+                    ImGui::TableSetupColumn(tr("Controle"),
                                             pad_wrap > 0.0f ? ImGuiTableColumnFlags_WidthFixed : 0,
                                             pad_wrap);
                 // Plain-text headers (TableHeadersRow() items take nav focus).
@@ -1183,18 +1191,18 @@ void RuntimeMenuBar::draw_help_windows() {
                 for (const Row& r : rows) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    if (wrap) ImGui::TextWrapped("%s", r.label.c_str());
+                    if (wrap) ImGui::TextWrapped("%s", ui_wrap(r.label.c_str(), col[0]).c_str());
                     else ImGui::TextUnformatted(r.label.c_str());
                     if (!r.note.empty()) {
                         if (!wrap) ImGui::SameLine();
                         ImGui::TextDisabled("%s", r.note.c_str());
                     }
                     ImGui::TableSetColumnIndex(1);
-                    if (wrap) ImGui::TextWrapped("%s", r.key.c_str());
+                    if (wrap) ImGui::TextWrapped("%s", ui_wrap(r.key.c_str(), col[1]).c_str());
                     else ImGui::TextUnformatted(r.key.c_str());
                     if (pad) {
                         ImGui::TableSetColumnIndex(2);
-                        if (pad_wrap > 0.0f) ImGui::TextWrapped("%s", r.pad.c_str());
+                        if (pad_wrap > 0.0f) ImGui::TextWrapped("%s", ui_wrap(r.pad.c_str(), pad_wrap).c_str());
                         else ImGui::TextUnformatted(r.pad.c_str());
                     }
                 }
@@ -1202,25 +1210,25 @@ void RuntimeMenuBar::draw_help_windows() {
             }
             ImGui::Spacing();
             ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 30.0f, display.x - 60.0f * s));
-            ImGui::TextDisabled("Para trocar teclas e botões: Controles > Configurar "
-                                "controles (as mudanças valem na hora). No controle, B "
-                                "volta um nível e o direcional navega pelos menus.");
+            ui_text(tr("Para trocar teclas e botões: Controles > Configurar "
+                       "controles (as mudanças valem na hora). No controle, B "
+                       "volta um nível e o direcional navega pelos menus."), ImGuiCol_TextDisabled);
             ImGui::PopTextWrapPos();
-            if (ImGui::Button("Fechar")) show_shortcuts_ = false;
+            if (ImGui::Button(tr("Fechar"))) show_shortcuts_ = false;
         }
         ImGui::End();
     }
     if (show_about_) {
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (ImGui::Begin("Sobre", &show_about_,
+        if (ImGui::Begin(tr("Sobre"), &show_about_,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextUnformatted(hooks_.game_title && *hooks_.game_title
                                        ? hooks_.game_title : "gbarecomp");
             ImGui::Separator();
             ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 26.0f, display.x - 40.0f * s));
-            ImGui::TextUnformatted("Versão para PC do jogo original de Game Boy Advance.");
+            ImGui::TextUnformatted(tr("Versão para PC do jogo original de Game Boy Advance."));
             if (hooks_.about_line && *hooks_.about_line) ImGui::TextUnformatted(hooks_.about_line);
             if (hooks_.button_code_label && *hooks_.button_code_label && hooks_.button_code_length) {
                 ImGui::Spacing();
@@ -1229,7 +1237,7 @@ void RuntimeMenuBar::draw_help_windows() {
             }
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
-            if (ImGui::Button("Fechar")) show_about_ = false;
+            if (ImGui::Button(tr("Fechar"))) show_about_ = false;
         }
         ImGui::End();
     }
@@ -1251,8 +1259,8 @@ void RuntimeMenuBar::draw_pause_banner() {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const std::string keys = shortcut(kActPause);
     const std::string banner =
-        keys.empty() ? std::string("PAUSADO  \xE2\x80\x94  Jogo > Continuar")
-                     : "PAUSADO  \xE2\x80\x94  " + keys + " para continuar";
+        keys.empty() ? std::string(tr("PAUSADO  \xE2\x80\x94  Jogo > Continuar"))
+                     : tr_fill("PAUSADO  \xE2\x80\x94  {0} para continuar", {keys});
     const char* text = banner.c_str();
     const float pad = 10.0f * s;
     const float wrap = notice_wrap(text, display.x, pad, s);

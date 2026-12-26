@@ -5,6 +5,9 @@
 //   "HARD MODE" at 0x0813C700; r0 = 1 on a match, r1-r4 kept. Only callers: the
 //   Monster constructor / resetStats wrappers (HP x2, speed x4 capped 255),
 //   applied when a battle creates its monsters.
+//   (Those three places read the enemies' table 0x080D0D28, 0x90 per enemy, 256
+//   enemies, the same in the three languages: +0x14 HP u32, +0x1F and +0x27
+//   speed u8 in its two postures. Round 50: the Japanese ROM has no such check.)
 // - gCharStats 0x02004110 + 0x6C*id: +0x12 level u8, +0x14 xp u32, +0x18 HP
 //   s32, +0x1C PP s16, +0x20 max HP s32, +0x24 max PP s16, +0x28..+0x2C
 //   offense, defense, IQ, speed, kindness u8.
@@ -21,6 +24,7 @@
 #include "mother3_challenges.h"
 
 #include "gba_bus.h"
+#include "mother3_language.h"
 #include "mod_function_hooks.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
@@ -31,13 +35,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace mother3::challenges {
 namespace {
 
-constexpr const char* kPtbrSha1 = "330c62deaf9d285ce316e13a65feb784cec9030f";
 constexpr const char* kHookId = "mother3.challenges";
-constexpr std::uint32_t kIsHardMode = 0x08134A0Eu;
+constexpr std::uint32_t kIsHardMode = 0x08134A0Eu, kIsHardModeEn = 0x0812A58Cu;   // (each translation's own code)
 constexpr std::uint32_t kTellExperience = 0x08060B54u;
 constexpr std::uint32_t kGainXp = 0x0805BC8Cu;       // sub_0805BC8C(out8, charNo, xp)
 constexpr std::uint32_t kSetLevel = 0x0805BB34u;     // sub_0805BB34(out8, charNo, level)
@@ -46,8 +50,34 @@ constexpr std::uint32_t kEngineMode = 0x02004848u, kSave = 0x02004860u;
 constexpr std::uint32_t kCharStats = 0x02004110u, kCharStride = 0x6Cu;
 constexpr std::uint32_t kEffective = 0x0200D818u, kHpMeters = 0x0200DE08u, kPpMeters = 0x0200DE44u;
 
+constexpr std::uint32_t kEnemies = 0x080D0D28u, kEnemyStride = 0x90u, kEnemyCount = 256;
+
 bool g_enabled = false;
 std::atomic<bool> g_hard{false}, g_lv1{false};
+std::uint8_t* g_rom = nullptr;
+std::size_t g_rom_size = 0;
+
+// Japanese: the enemies' table with the translations' hard mode in it (HP x2,
+// speed x4 up to 255), or as it is in the cartridge.
+void hard_enemies(bool on) {
+    static std::vector<std::uint8_t> plain;
+    static bool applied = false;
+    const std::size_t at = kEnemies - 0x08000000u, n = std::size_t(kEnemyStride) * kEnemyCount;
+    if (on == applied || !g_rom || at + n > g_rom_size) return;
+    std::uint8_t* t = g_rom + at;
+    if (plain.empty()) plain.assign(t, t + n);
+    applied = on;
+    std::copy(plain.begin(), plain.end(), t);
+    for (std::size_t o = 0; on && o < n; o += kEnemyStride) {
+        std::uint32_t hp;
+        std::memcpy(&hp, t + o + 0x14, 4);
+        hp *= 2;
+        std::memcpy(t + o + 0x14, &hp, 4);
+        for (const std::size_t s : {std::size_t(0x1F), std::size_t(0x27)})
+            t[o + s] = std::uint8_t(std::min(255, t[o + s] * 4));
+    }
+    std::fprintf(stderr, "[mother3:challenge] hard mode: enemies' table %s\n", on ? "raised" : "as in the cartridge");
+}
 
 bool guest_ram(std::uint32_t a, std::uint32_t n) {
     return (a >= 0x02000000u && a + n <= 0x02040000u) || (a >= 0x03000000u && a + n <= 0x03008000u);
@@ -62,7 +92,7 @@ bool fighter(unsigned c) {
 
 int hook(std::uint32_t addr, int thumb, ArmCpuState* cpu) {
     if (!thumb || !cpu || !g_enabled) return 0;
-    if (addr == kIsHardMode) {
+    if (addr == kIsHardMode || addr == kIsHardModeEn) {
         if (!g_hard.load(std::memory_order_relaxed)) return 0;   // the name check as usual
         static int told = 0;
         if (told < 8) {
@@ -94,7 +124,7 @@ int hook(std::uint32_t addr, int thumb, ArmCpuState* cpu) {
 // declining hook cannot change the call's arguments, its writes are undone)
 struct Register {
     Register() {
-        for (std::uint32_t a : {kIsHardMode, kTellExperience, kGainXp})
+        for (std::uint32_t a : {kIsHardMode, kIsHardModeEn, kTellExperience, kGainXp})
             gba_mod_register_function_entry_plugin(kHookId, a, 1, hook);
     }
 } register_hook;
@@ -162,14 +192,10 @@ void to_level1(unsigned c) {
 }  // namespace
 
 void enable(const char* sha1) {
-    if (!sha1) return;
-    char low[48] = {};
-    for (std::size_t i = 0; i + 1 < sizeof(low) && sha1[i]; ++i)
-        low[i] = (sha1[i] >= 'A' && sha1[i] <= 'F') ? char(sha1[i] - 'A' + 'a') : sha1[i];
-    g_enabled = std::strcmp(low, kPtbrSha1) == 0;
+    g_enabled = lang::game(sha1);
     if (g_enabled) gba_mod_set_function_hook_enabled(kHookId, 1);
-    else std::fprintf(stderr, "[mother3:challenge] not the PT-BR ROM: Desafios off\n");
 }
+void set_rom(std::uint8_t* rom, std::size_t size) { g_rom = rom; g_rom_size = size; }
 bool hard_mode() {
     static const int forced = [] {
         const char* e = std::getenv("MOTHER3_HARD_MODE");
@@ -186,6 +212,7 @@ void set_level1_run(bool on) { g_lv1.store(on, std::memory_order_relaxed); }
 void frame_tick() {
     if (!g_enabled) return;
     if (const char* e = std::getenv("MOTHER3_HARD_MODE"); e && *e) g_hard.store(*e != '0', std::memory_order_relaxed);
+    if (lang::current() == lang::kJapanese) hard_enemies(g_hard.load(std::memory_order_relaxed));
     static const int lv1_env = [] {
         const char* e = std::getenv("MOTHER3_LEVEL1");
         return e && *e ? (*e != '0' ? 1 : 0) : -1;

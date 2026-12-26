@@ -31,6 +31,9 @@
 //   table 0x080CD928 (16 records of u32 ch, u32 delta[99]).
 #include "mother3_debug_menu.h"
 
+#include "mother3_language.h"
+
+#include "mother3_rom_font.h"
 #include "mother3_rom_sprite.h"
 #include "mother3_save_slots.h"
 
@@ -39,9 +42,11 @@
 #include "runtime_bus_bridge.h"
 #include "save_seams.h"
 #include "test_tools.h"
+#include "ui_text.h"
 
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
+#include "ui_wrap.h"
 #endif
 
 #include <algorithm>
@@ -61,13 +66,12 @@
 namespace mother3::debugmenu {
 namespace {
 
-constexpr const char* kPtbrSha1 = "330c62deaf9d285ce316e13a65feb784cec9030f";
 constexpr std::uint32_t kEngineMode = 0x02004848, kGame = 0x02005C00, kFlags = kGame + 8;
 constexpr std::uint32_t kRoom = 0x0200C3AC, kSave = 0x02004860, kCharStats = 0x02004110, kCharStride = 0x6C;
 constexpr std::uint32_t kHpMeters = 0x0200DE08, kPpMeters = 0x0200DE44, kBattle = 0x02002014;
 constexpr std::uint32_t kMonsterData = 0x080D0D28, kScratch = 0x0203FE00;
-constexpr std::uint32_t kRoomNames = 0x08D1EEC0, kRoomStrings = 0x08D1F690, kDoors = 0x09169C1C;
-constexpr std::uint32_t kItemNames = 0x09F8C400, kCharNames = 0x08D28F2C, kExpTable = 0x080CD928;
+constexpr std::uint32_t kDoors = 0x09169C1C;
+constexpr std::uint32_t kExpTable = 0x080CD928;
 constexpr int kDebugRoomDoor = 1377;
 constexpr int kMaxChar = 16;
 
@@ -153,36 +157,6 @@ bool field_ready() {
            r8(kSave) != 0;
 }
 
-void put_utf8(std::string& s, unsigned cp) {
-    if (cp < 0x80) s += char(cp);
-    else { s += char(0xC0 | (cp >> 6)); s += char(0x80 | (cp & 0x3F)); }
-}
-
-// One game string (u16 characters) as UTF-8 (mother3_discord.cpp's rules).
-std::string decode(const std::uint8_t* rom, std::size_t size, std::uint32_t addr, int max_chars) {
-    std::string s;
-    const std::uint32_t off = addr - 0x08000000u;
-    for (int k = 0; k < max_chars; ++k) {
-        const std::size_t o = std::size_t(off) + 2u * unsigned(k);
-        if (o + 1 >= size) break;
-        const unsigned c = rom[o] | (rom[o + 1] << 8);
-        if (c == 0xFFFF) break;
-        if (c == 0xFF01) { s += " - "; continue; }
-        if (c == 0x40 || c == 0x00) { s += ' '; continue; }
-        if (c < 0x5F) { s += char(c + 0x20); continue; }
-        if (c == 0x63) put_utf8(s, 0xC1);
-        else if (c == 0x99) put_utf8(s, 0xFA);
-        else if (c >= 0x80 && c <= 0x9F) put_utf8(s, c + 0x60);
-    }
-    // (an area without a spot name ends in the separator: "Monte Oriander - ")
-    for (bool trimmed = true; trimmed;) {
-        trimmed = false;
-        while (!s.empty() && s.back() == ' ') { s.pop_back(); trimmed = true; }
-        if (s.size() >= 2 && s.compare(s.size() - 2, 2, " -") == 0) { s.resize(s.size() - 2); trimmed = true; }
-    }
-    return s;
-}
-
 void build_names() {
     if (g_names_built.load(std::memory_order_acquire)) return;
     auto* bus = gbarecomp::active_bus();
@@ -195,9 +169,11 @@ void build_names() {
     };
     auto rr32 = [&](std::uint32_t a) -> std::uint32_t { return rr16(a) | (std::uint32_t(rr16(a + 2)) << 16); };
     g_names.items.clear();
-    // (each table starts with a 4-byte header: u16 characters per name, ...)
-    for (int i = 0; i < 256; ++i) g_names.items.push_back(decode(rom, size, kItemNames + 4u + 44u * unsigned(i), 22));
-    for (int c = 1; c <= kMaxChar; ++c) g_names.chars[c] = decode(rom, size, kCharNames + 4u + 18u * unsigned(c), 9);
+    const auto name = [&](const romfont::Names& n, int i) {
+        return romfont::text(rom, size, n.first + 2u * unsigned(n.chars * i), n.chars);
+    };
+    for (int i = 0; i < 256; ++i) g_names.items.push_back(name(romfont::item_names(), i));
+    for (int c = 1; c <= kMaxChar; ++c) g_names.chars[c] = name(romfont::kCharacterNames, c);
     // The first door of every room a door leads to (553 rooms).
     const std::uint32_t t = kDoors + rr32(kDoors + 4);
     const std::uint32_t n = (rr32(kDoors + 8) - rr32(kDoors + 4)) / 8u;
@@ -209,10 +185,9 @@ void build_names() {
     g_names.rooms.clear();
     for (int r = 1; r < int(first.size()); ++r) {   // (room 0: no place of the game)
         if (first[std::size_t(r)] < 0) continue;
-        const unsigned off = rr16(kRoomNames + 2u * unsigned(r));
-        std::string name = off < 0x4000 ? decode(rom, size, kRoomStrings + off, 60) : std::string();
+        const std::string room = romfont::place_name(rom, size, unsigned(r));
         char label[160];
-        std::snprintf(label, sizeof(label), "%03d  %s", r, name.empty() ? "(sem nome)" : name.c_str());
+        std::snprintf(label, sizeof(label), "%03d  %s", r, room.empty() ? gbarecomp::tr("(sem nome)") : room.c_str());
         g_names.rooms.emplace_back(first[std::size_t(r)], label);
     }
     g_names_built.store(true, std::memory_order_release);
@@ -346,7 +321,7 @@ std::uint32_t cmd_word(unsigned c) { return (c << 16) | 4u; }
 void warp_tick() {
     if (g_warp.stage == 1) {
         if (++g_warp.timer > 60 * 60) {
-            gbarecomp::runtime_post_notice("Teletransporte cancelado (o jogo não voltou ao mapa)", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("Teletransporte cancelado (o jogo não voltou ao mapa)"), 3.0f);
             g_warp.stage = 0;
             return;
         }
@@ -355,7 +330,7 @@ void warp_tick() {
         bool zero = true;
         for (unsigned i = 0; i < 64; ++i) zero = zero && g_warp.saved[i] == 0;
         if (!zero) {
-            gbarecomp::runtime_post_notice("Teletransporte indisponível aqui", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("Teletransporte indisponível aqui"), 3.0f);
             g_warp.stage = 0;
             return;
         }
@@ -390,8 +365,8 @@ void warp_tick() {
         const bool arrived = r16(kRoom) != g_warp.room_before || (g_warp.by_room && int(r16(kRoom)) == g_warp.room);
         if ((arrived && field_ready()) || g_warp.timer > 600) {
             for (unsigned i = 0; i < 64; ++i) w8(kScratch + i, g_warp.saved[i]);
-            if (g_warp.timer > 600) gbarecomp::runtime_post_notice("O teletransporte falhou", 3.0f);
-            else gbarecomp::runtime_post_notice("Teletransporte concluído: " + g_warp.label, 2.5f);
+            if (g_warp.timer > 600) gbarecomp::runtime_post_notice(gbarecomp::tr("O teletransporte falhou"), 3.0f);
+            else gbarecomp::runtime_post_notice(gbarecomp::tr_fill("Teletransporte concluído: {0}", {g_warp.label}), 2.5f);
             std::fprintf(stderr, "[m3-debug] teleport %s: room %u after %d frames\n", g_warp.timer > 600 ? "failed" : "done",
                          r16(kRoom), g_warp.timer);
             g_warp.stage = 0;
@@ -487,7 +462,7 @@ std::vector<int> current_party() {
 void party_tick() {
     if (g_party.stage == 1) {
         if (++g_party.timer > 60 * 60) {
-            gbarecomp::runtime_post_notice("Troca de grupo cancelada (o jogo não voltou ao mapa)", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("Troca de grupo cancelada (o jogo não voltou ao mapa)"), 3.0f);
             g_party.stage = 0;
             return;
         }
@@ -496,7 +471,7 @@ void party_tick() {
         bool zero = true;
         for (unsigned i = 0; i < 64; ++i) zero = zero && g_party.saved[i] == 0;
         if (!zero) {
-            gbarecomp::runtime_post_notice("Troca de grupo indisponível aqui", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("Troca de grupo indisponível aqui"), 3.0f);
             g_party.stage = 0;
             return;
         }
@@ -520,7 +495,7 @@ void party_tick() {
         }
         for (unsigned i = 0; i < 64; ++i) w8(kScratch + i, g_party.saved[i]);
         if (!back) {
-            gbarecomp::runtime_post_notice("A troca de grupo falhou", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("A troca de grupo falhou"), 3.0f);
             std::fprintf(stderr, "[m3-debug] party change: script %zu did not return to the map\n", g_party.next);
             g_party.stage = 0;
             return;
@@ -536,7 +511,7 @@ void party_tick() {
         std::fprintf(stderr, "[m3-debug] party change %s:", ok ? "done" : "FAILED");
         for (int c : now) std::fprintf(stderr, " %d", c);
         std::fprintf(stderr, " (after %zu scripts)\n", g_party.scripts.size());
-        gbarecomp::runtime_post_notice(ok ? "Grupo alterado" : "O grupo não ficou como pedido", 2.5f);
+        gbarecomp::runtime_post_notice(ok ? gbarecomp::tr("Grupo alterado") : gbarecomp::tr("O grupo não ficou como pedido"), 2.5f);
         g_party.stage = 0;
     }
 }
@@ -557,10 +532,10 @@ bool run_request(const Request& q, bool& refill_battle) {
     const unsigned eng = r8(kEngineMode);
     switch (q.kind) {
     case Req::Refill:
-        if (eng == 8) { refill_battle = true; gbarecomp::runtime_post_notice("HP e PP recuperados", 2.0f); return true; }
+        if (eng == 8) { refill_battle = true; gbarecomp::runtime_post_notice(gbarecomp::tr("HP e PP recuperados"), 2.0f); return true; }
         if (eng > 7) return false;
         field_refill(true, true);
-        gbarecomp::runtime_post_notice("HP e PP recuperados", 2.0f);
+        gbarecomp::runtime_post_notice(gbarecomp::tr("HP e PP recuperados"), 2.0f);
         return true;
     case Req::WarpDoor:
     case Req::WarpRoom:
@@ -570,15 +545,15 @@ bool run_request(const Request& q, bool& refill_battle) {
         g_warp.by_room = q.kind == Req::WarpRoom;
         g_warp.door = q.a; g_warp.room = q.a; g_warp.x = q.b; g_warp.y = q.c;
         if (q.kind == Req::WarpDoor) {
-            g_warp.label = q.a == kDebugRoomDoor ? std::string("Sala de testes") : std::string();
+            g_warp.label = q.a == kDebugRoomDoor ? std::string(gbarecomp::tr("Sala de testes")) : std::string();
             if (g_warp.label.empty() && g_names_built.load())
                 for (const auto& r : g_names.rooms)
                     if (r.first == q.a) { g_warp.label = r.second; break; }
         } else {
-            g_warp.label = "sala " + std::to_string(q.a);
+            g_warp.label = gbarecomp::tr_fill("sala {0}", {std::to_string(q.a)});
         }
-        if (g_warp.label.empty()) g_warp.label = "porta " + std::to_string(q.a);
-        gbarecomp::runtime_post_notice("Teletransportando: " + g_warp.label, 2.0f);
+        if (g_warp.label.empty()) g_warp.label = gbarecomp::tr_fill("porta {0}", {std::to_string(q.a)});
+        gbarecomp::runtime_post_notice(gbarecomp::tr_fill("Teletransportando: {0}", {g_warp.label}), 2.0f);
         return true;
     case Req::SetStat: {
         if (eng > 7) return false;
@@ -616,7 +591,7 @@ bool run_request(const Request& q, bool& refill_battle) {
         const std::uint32_t xp = xp_for_level(c, q.b);
         if (xp > r32(base + 0x14)) {
             w32(base + 0x14, xp);
-            gbarecomp::runtime_post_notice("XP aplicada: o personagem sobe de nível na próxima vitória", 3.0f);
+            gbarecomp::runtime_post_notice(gbarecomp::tr("XP aplicada: o personagem sobe de nível na próxima vitória"), 3.0f);
         }
         return true;
     }
@@ -624,7 +599,7 @@ bool run_request(const Request& q, bool& refill_battle) {
         if (eng > 7) return false;
         w32(kSave + 0x08, std::uint32_t(std::clamp(q.a, 0, 999999)));
         w32(kSave + 0x0C, std::uint32_t(std::clamp(q.b, 0, 999999)));
-        gbarecomp::runtime_post_notice("Dinheiro alterado", 2.0f);
+        gbarecomp::runtime_post_notice(gbarecomp::tr("Dinheiro alterado"), 2.0f);
         return true;
     case Req::GiveItem: {
         if (eng > 7) return false;
@@ -635,11 +610,11 @@ bool run_request(const Request& q, bool& refill_battle) {
             if (r8(inv + i) == 0) {
                 w8(inv + i, unsigned(item));
                 std::string name = g_names_built.load() ? g_names.items[std::size_t(item)] : std::string();
-                gbarecomp::runtime_post_notice("Item entregue: " + name, 2.0f);
+                gbarecomp::runtime_post_notice(gbarecomp::tr_fill("Item entregue: {0}", {name}), 2.0f);
                 return true;
             }
         }
-        gbarecomp::runtime_post_notice("Inventário cheio", 2.5f);
+        gbarecomp::runtime_post_notice(gbarecomp::tr("Inventário cheio"), 2.5f);
         return true;
     }
     case Req::Battle: {
@@ -663,7 +638,7 @@ bool run_request(const Request& q, bool& refill_battle) {
         if (d.empty() || std::none_of(d.begin(), d.end(), fighter_id)) return true;
         const auto ops = party_ops(current_party(), d);
         if (ops.empty()) {
-            if (current_party() != d) gbarecomp::runtime_post_notice("Não foi possível montar esse grupo", 3.0f);
+            if (current_party() != d) gbarecomp::runtime_post_notice(gbarecomp::tr("Não foi possível montar esse grupo"), 3.0f);
             return true;
         }
         g_party = PartyJob{};
@@ -781,14 +756,11 @@ const char* unlock() {
     if (!g_enabled) return "";
     g_unlocked = true;
     g_title[0] = 'D';
-    return "Menu Depuração liberado";
+    return gbarecomp::tr("Menu Depuração liberado");
 }
 
 void enable(const char* rom_sha1) {
-    if (!rom_sha1) return;
-    std::string sha(rom_sha1);
-    for (char& ch : sha) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-    if (sha != kPtbrSha1) return;
+    if (!lang::game(rom_sha1)) return;
     g_enabled = true;
 #if GBARECOMP_TEST_TOOLS
     // Tests: the menu, options on from the start, a warp, a refill.
@@ -875,7 +847,7 @@ void help(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-        ImGui::TextUnformatted(text);
+        gbarecomp::ui_text(text);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
@@ -994,25 +966,25 @@ void draw_menu() {
     const float list_max_h = std::max(ImGui::GetFontSize() * 6.0f,
                                       ImGui::GetIO().DisplaySize.y - 3.0f * ImGui::GetFrameHeightWithSpacing() -
                                           4.0f * ImGui::GetStyle().WindowPadding.y);
-    const char* field_only = "Só no mapa, fora de cenas e batalhas.";
+    const char* field_only = gbarecomp::tr("Só no mapa, fora de cenas e batalhas.");
 
-    ImGui::SeparatorText("Batalha");
-    toggle("Dano infinito", g_opt.ohko,
-           "Os inimigos caem com um golpe (o HP deles fica em 1). Lutas que o jogo não deixa vencer continuam assim.");
-    toggle("Invencível", g_opt.god,
-           "O grupo não perde HP: volta ao máximo logo depois de cada golpe, na batalha e no mapa. Quem já desmaiou "
-           "continua desmaiado.");
-    toggle("PP infinito", g_opt.pp, "O PP do grupo fica sempre no máximo, na batalha e no mapa.");
-    toggle("Sem batalhas", g_opt.nobattle,
-           "Encostar em inimigos não começa luta. Pode pular lutas de chefe: desligue perto de chefes.");
+    ImGui::SeparatorText(gbarecomp::tr("Batalha"));
+    toggle(gbarecomp::tr("Dano infinito"), g_opt.ohko,
+           gbarecomp::tr("Os inimigos caem com um golpe (o HP deles fica em 1). Lutas que o jogo não deixa vencer continuam assim."));
+    toggle(gbarecomp::tr("Invencível"), g_opt.god,
+           gbarecomp::tr("O grupo não perde HP: volta ao máximo logo depois de cada golpe, na batalha e no mapa. Quem já desmaiou "
+           "continua desmaiado."));
+    toggle(gbarecomp::tr("PP infinito"), g_opt.pp, gbarecomp::tr("O PP do grupo fica sempre no máximo, na batalha e no mapa."));
+    toggle(gbarecomp::tr("Sem batalhas"), g_opt.nobattle,
+           gbarecomp::tr("Encostar em inimigos não começa luta. Pode pular lutas de chefe: desligue perto de chefes."));
 
-    ImGui::SeparatorText("Mapa");
-    toggle("Atravessar paredes", g_opt.noclip, "O personagem anda através de paredes e objetos. Desligue para voltar ao normal.");
+    ImGui::SeparatorText(gbarecomp::tr("Mapa"));
+    toggle(gbarecomp::tr("Atravessar paredes"), g_opt.noclip, gbarecomp::tr("O personagem anda através de paredes e objetos. Desligue para voltar ao normal."));
     const bool can_warp = g_names_built.load(std::memory_order_acquire) && !s.warping;
-    if (ImGui::BeginMenu("Teletransportar para a sala", can_warp)) {
+    if (ImGui::BeginMenu(gbarecomp::tr("Teletransportar para a sala"), can_warp)) {
         ImGui::SetNextItemWidth(260.0f * scale);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputTextWithHint("##room_filter", "Filtrar (número ou nome)", g_room_filter, sizeof(g_room_filter));
+        ImGui::InputTextWithHint("##room_filter", gbarecomp::tr("Filtrar (número ou nome)"), g_room_filter, sizeof(g_room_filter));
         ImGui::BeginChild("##rooms", ImVec2(360.0f * scale, std::min(320.0f * scale, list_max_h)), ImGuiChildFlags_None);
         for (const auto& r : g_names.rooms) {
             if (!contains_ci(r.second, g_room_filter)) continue;
@@ -1029,36 +1001,36 @@ void draw_menu() {
         ImGui::EndChild();
         ImGui::EndMenu();
     } else {
-        help("Vai para a sala escolhida pela primeira porta que leva a ela. Espera o jogo voltar ao mapa (fora de "
-             "cenas e batalhas). O lugar fica salvo se o jogo salvar depois.");
+        help(gbarecomp::tr("Vai para a sala escolhida pela primeira porta que leva a ela. Espera o jogo voltar ao mapa (fora de "
+             "cenas e batalhas). O lugar fica salvo se o jogo salvar depois."));
     }
-    if (ImGui::MenuItem("Ir para a sala de testes do jogo", nullptr, false, !s.warping))
+    if (ImGui::MenuItem(gbarecomp::tr("Ir para a sala de testes do jogo"), nullptr, false, !s.warping))
         push_request(Request{Req::WarpDoor, kDebugRoomDoor});
-    help("A sala de testes que os criadores do jogo deixaram. Os personagens dela abrem a seleção de "
-         "eventos de cada capítulo.");
+    help(gbarecomp::tr("A sala de testes que os criadores do jogo deixaram. Os personagens dela abrem a seleção de "
+         "eventos de cada capítulo."));
 
-    ImGui::SeparatorText("Grupo e itens");
-    if (ImGui::MenuItem("Recuperar HP e PP de todos")) push_request(Request{Req::Refill});
-    help("Enche HP e PP de quem está no grupo, no mapa ou na batalha. Não revive quem desmaiou.");
-    if (ImGui::MenuItem("Editar personagens", nullptr, false, s.party_n > 0)) g_editor_open = true;
-    help("Quem está no grupo, e nível, HP, PP e atributos de cada um. O que você mudar fica no save.");
-    if (ImGui::BeginMenu("Dinheiro (PD)", !s.in_battle)) {
+    ImGui::SeparatorText(gbarecomp::tr("Grupo e itens"));
+    if (ImGui::MenuItem(gbarecomp::tr("Recuperar HP e PP de todos"))) push_request(Request{Req::Refill});
+    help(gbarecomp::tr("Enche HP e PP de quem está no grupo, no mapa ou na batalha. Não revive quem desmaiou."));
+    if (ImGui::MenuItem(gbarecomp::tr("Editar personagens"), nullptr, false, s.party_n > 0)) g_editor_open = true;
+    help(gbarecomp::tr("Quem está no grupo, e nível, HP, PP e atributos de cada um. O que você mudar fica no save."));
+    if (ImGui::BeginMenu(gbarecomp::tr("Dinheiro (PD)"), !s.in_battle)) {
         if (g_money[0] < 0) { g_money[0] = int(s.pocket); g_money[1] = int(s.bank); }
         ImGui::SetNextItemWidth(160.0f * scale);
-        ImGui::InputInt("Carteira", &g_money[0], 100, 1000);
+        ImGui::InputInt(gbarecomp::tr("Carteira"), &g_money[0], 100, 1000);
         ImGui::SetNextItemWidth(160.0f * scale);
-        ImGui::InputInt("Banco", &g_money[1], 100, 1000);
+        ImGui::InputInt(gbarecomp::tr("Banco"), &g_money[1], 100, 1000);
         g_money[0] = std::clamp(g_money[0], 0, 999999);
         g_money[1] = std::clamp(g_money[1], 0, 999999);
-        if (ImGui::Button("Aplicar")) push_request(Request{Req::Money, g_money[0], g_money[1]});
+        if (ImGui::Button(gbarecomp::tr("Aplicar"))) push_request(Request{Req::Money, g_money[0], g_money[1]});
         ImGui::SameLine();
-        if (ImGui::Button("Ler do jogo")) { g_money[0] = int(s.pocket); g_money[1] = int(s.bank); }
+        if (ImGui::Button(gbarecomp::tr("Ler do jogo"))) { g_money[0] = int(s.pocket); g_money[1] = int(s.bank); }
         ImGui::EndMenu();
     } else {
         g_money[0] = g_money[1] = -1;
         help(field_only);
     }
-    if (ImGui::BeginMenu("Dar item", s.party_n > 0 && !s.in_battle && g_names_built.load(std::memory_order_acquire))) {
+    if (ImGui::BeginMenu(gbarecomp::tr("Dar item"), s.party_n > 0 && !s.in_battle && g_names_built.load(std::memory_order_acquire))) {
         g_give_char = std::clamp(g_give_char, 0, std::max(0, s.party_n - 1));
         for (int i = 0; i < s.party_n; ++i) {
             if (i) ImGui::SameLine();
@@ -1068,7 +1040,7 @@ void draw_menu() {
         }
         ImGui::SetNextItemWidth(260.0f * scale);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputTextWithHint("##item_filter", "Filtrar itens", g_item_filter, sizeof(g_item_filter));
+        ImGui::InputTextWithHint("##item_filter", gbarecomp::tr("Filtrar itens"), g_item_filter, sizeof(g_item_filter));
         ImGui::BeginChild("##items", ImVec2(320.0f * scale, std::min(300.0f * scale, list_max_h - ImGui::GetFrameHeightWithSpacing())),
                           ImGuiChildFlags_None);
         for (int i = 1; i < int(g_names.items.size()); ++i) {
@@ -1082,14 +1054,14 @@ void draw_menu() {
         ImGui::EndChild();
         ImGui::EndMenu();
     } else {
-        help("Coloca o item no primeiro espaço vazio do personagem escolhido. Só no mapa.");
+        help(gbarecomp::tr("Coloca o item no primeiro espaço vazio do personagem escolhido. Só no mapa."));
     }
 
-    ImGui::SeparatorText("Geral");
-    if (ImGui::MenuItem("Desligar todas as opções", nullptr, false, any_option())) {
+    ImGui::SeparatorText(gbarecomp::tr("Geral"));
+    if (ImGui::MenuItem(gbarecomp::tr("Desligar todas as opções"), nullptr, false, any_option())) {
         g_opt.ohko = g_opt.god = g_opt.pp = g_opt.nobattle = g_opt.noclip = false;
     }
-    help("Volta tudo ao normal. Nenhuma opção de depuração fica ligada depois que o jogo é fechado.");
+    help(gbarecomp::tr("Volta tudo ao normal. Nenhuma opção de depuração fica ligada depois que o jogo é fechado."));
 }
 
 void draw_windows() {
@@ -1103,13 +1075,13 @@ void draw_windows() {
     const float u = std::max(1.0f, std::round(ImGui::GetFontSize() / 11.0f));
     // (with the 1x menu font the user chose, the sprites stay 2x: a 64-px square)
     const float side = u >= 2.0f ? 48.0f * u : 64.0f;
-    float name_w = ImGui::CalcTextSize("(vazio)").x;
+    float name_w = ImGui::CalcTextSize(gbarecomp::tr("(vazio)")).x;
     for (int c = 1; c <= 13; ++c) name_w = std::max(name_w, ImGui::CalcTextSize(char_name(c)).x);
     const float col_w = std::ceil(std::max(side, name_w + ImGui::GetFrameHeight() + 2.0f * style.FramePadding.x));
     const float gap = std::round(style.ItemSpacing.x * 1.5f);
     const float total_w = 5.0f * col_w + 4.0f * gap;
     ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("Editar personagens", &g_editor_open,
+    if (!ImGui::Begin(gbarecomp::tr("Editar personagens"), &g_editor_open,
                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::End();
         return;
@@ -1125,23 +1097,23 @@ void draw_windows() {
             loaded = true;
         };
         if (ImGui::IsWindowAppearing() || !loaded) read_party();
-        ImGui::SeparatorText("Grupo");
+        ImGui::SeparatorText(gbarecomp::tr("Grupo"));
         for (int k = 0; k < 5; ++k) {
             if (k) ImGui::SameLine(0.0f, gap);
             ImGui::BeginGroup();
             ImGui::PushID(100 + k);
             sprite_square(sel[k] > 0 && sel[k] <= kMaxChar ? s.sprite_of[sel[k]] : 0, side, k + 1, col_w);
             ImGui::SetNextItemWidth(col_w);
-            const char* cur = sel[k] ? char_name(sel[k]) : "(vazio)";
+            const char* cur = sel[k] ? char_name(sel[k]) : gbarecomp::tr("(vazio)");
             if (ImGui::BeginCombo("##slot", cur)) {
-                if (k > 0 && ImGui::Selectable("(vazio)", sel[k] == 0)) {
+                if (k > 0 && ImGui::Selectable(gbarecomp::tr("(vazio)"), sel[k] == 0)) {
                     for (int j = k; j < 5; ++j) sel[j] = 0;   // (empties only at the end)
                 }
                 for (int c = 1; c <= 13; ++c) {
                     bool used = false;
                     for (int j = 0; j < 5; ++j) used = used || (j != k && sel[j] == c);
                     char lab[64];
-                    std::snprintf(lab, sizeof(lab), "%s%s", char_name(c), fighter_id(c) ? "" : "  (acompanha, não luta)");
+                    std::snprintf(lab, sizeof(lab), "%s%s", char_name(c), fighter_id(c) ? "" : gbarecomp::tr("  (acompanha, não luta)"));
                     if (ImGui::Selectable(lab, sel[k] == c, used ? ImGuiSelectableFlags_Disabled : 0)) {
                         sel[k] = c;
                         for (int j = 0; j < k; ++j)
@@ -1162,38 +1134,38 @@ void draw_windows() {
         // Two wide buttons under the squares.
         const float bw = std::floor((total_w - style.ItemSpacing.x) * 0.5f);
         ImGui::BeginDisabled(!can);
-        if (ImGui::Button("Aplicar grupo", ImVec2(bw, 0.0f))) {
+        if (ImGui::Button(gbarecomp::tr("Aplicar grupo"), ImVec2(bw, 0.0f))) {
             Request q{Req::PartySet};
             for (int k = 0; k < 4; ++k) q.a |= (sel[k] & 0xFF) << (8 * k);
             q.b = sel[4] & 0xFF;
             push_request(q);
         }
         ImGui::EndDisabled();
-        help("Troca quem está no grupo usando os comandos do próprio jogo. Só no mapa, fora de cenas e batalhas. "
-             "Um grupo diferente do da história pode atrapalhar cenas que esperam certos personagens.");
+        help(gbarecomp::tr("Troca quem está no grupo usando os comandos do próprio jogo. Só no mapa, fora de cenas e batalhas. "
+             "Um grupo diferente do da história pode atrapalhar cenas que esperam certos personagens."));
         ImGui::SameLine();
-        if (ImGui::Button("Ler do jogo##party", ImVec2(total_w - bw - style.ItemSpacing.x, 0.0f))) read_party();
-        if (s.party_busy) ImGui::TextDisabled("Trocando o grupo...");
-        else if (!has_fighter && !want.empty()) ImGui::TextDisabled("O grupo precisa de alguém que lute.");
-        else if (s.party_locked) ImGui::TextDisabled("Aqui o grupo não pode ser trocado.");
+        if (ImGui::Button(gbarecomp::tr("Ler do jogo##party"), ImVec2(total_w - bw - style.ItemSpacing.x, 0.0f))) read_party();
+        if (s.party_busy) ImGui::TextDisabled(gbarecomp::tr("Trocando o grupo..."));
+        else if (!has_fighter && !want.empty()) ImGui::TextDisabled(gbarecomp::tr("O grupo precisa de alguém que lute."));
+        else if (s.party_locked) ImGui::TextDisabled(gbarecomp::tr("Aqui o grupo não pode ser trocado."));
         ImGui::Spacing();
     }
     // (the user's word for the section)
-    ImGui::SeparatorText("Stats");
+    ImGui::SeparatorText(gbarecomp::tr("Stats"));
     if (s.party_n == 0) {
-        ImGui::TextDisabled("Ninguém no grupo agora.");
+        ImGui::TextDisabled(gbarecomp::tr("Ninguém no grupo agora."));
     } else if (ImGui::BeginTabBar("##party")) {
         static const char* kLabels[kStatCount] = {"Nível", "HP", "HP máximo", "PP", "PP máximo",
                                                    "Ataque", "Defesa", "QI", "Velocidade", "Gentileza"};
         float label_w = 0.0f;
-        for (int k = kHp; k < kStatCount; ++k) label_w = std::max(label_w, ImGui::CalcTextSize(kLabels[k]).x);
+        for (int k = kHp; k < kStatCount; ++k) label_w = std::max(label_w, ImGui::CalcTextSize(gbarecomp::tr(kLabels[k])).x);
         label_w = std::ceil(label_w + 2.0f * style.ItemSpacing.x);
         for (int i = 0; i < s.party_n; ++i) {
             const CharSnap& c = s.party[i];
             if (!ImGui::BeginTabItem(char_name(c.id))) continue;
             g_editor_char = i;
             const bool editable = !s.in_battle;
-            if (!editable) ImGui::TextDisabled("Durante a batalha não é possível editar os personagens.");
+            if (!editable) ImGui::TextDisabled(gbarecomp::tr("Durante a batalha não é possível editar os personagens."));
             // The character's square, name, and the level typed in a box.
             sprite_square(c.id > 0 && c.id <= kMaxChar ? s.sprite_of[c.id] : 0, side, 0, side);
             ImGui::SameLine(0.0f, gap);
@@ -1231,7 +1203,7 @@ void draw_windows() {
                     }
                     nv = lv;
                 }
-                help("Digite o nível (1 a 99) e aperte Enter.");
+                help(gbarecomp::tr("Digite o nível (1 a 99) e aperte Enter."));
                 ImGui::EndDisabled();
             }
             ImGui::SameLine(0.0f, gap);
@@ -1253,7 +1225,7 @@ void draw_windows() {
                 ImGui::BeginDisabled(no_range);
                 const float x_start = ImGui::GetCursorPosX();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(kLabels[k]);
+                ImGui::TextUnformatted(gbarecomp::tr(kLabels[k]));
                 ImGui::SameLine(x_start + label_w);
                 ImGui::SetNextItemWidth(total_w - label_w);
                 if (ImGui::SliderInt("##v", &v, lo, no_range ? lo + 1 : hi, "%d", ImGuiSliderFlags_AlwaysClamp) &&
@@ -1272,23 +1244,23 @@ void draw_windows() {
             ImGui::InputInt("##target", &target, 1, 5);
             target = std::clamp(target, 2, 99);
             ImGui::SameLine();
-            if (ImGui::Button("XP até esse nível")) push_request(Request{Req::XpToLevel, c.id, target});
-            help("Dá a XP necessária para o nível escolhido. O personagem sobe de nível na próxima vitória, "
-                 "com os ganhos normais de atributos.");
+            if (ImGui::Button(gbarecomp::tr("XP até esse nível"))) push_request(Request{Req::XpToLevel, c.id, target});
+            help(gbarecomp::tr("Dá a XP necessária para o nível escolhido. O personagem sobe de nível na próxima vitória, "
+                 "com os ganhos normais de atributos."));
             ImGui::EndDisabled();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Tudo o que você mudar aqui fica no save quando o jogo salvar.");
+    ImGui::TextDisabled(gbarecomp::tr("Tudo o que você mudar aqui fica no save quando o jogo salvar."));
     ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
 bool windows_open() { return g_editor_open; }
 
-const char* status_text() { return active() ? "Depuração ativa" : ""; }
+const char* status_text() { return active() ? gbarecomp::tr("Depuração ativa") : ""; }
 #endif  // GBARECOMP_RUNTIME_UI
 
 }  // namespace mother3::debugmenu

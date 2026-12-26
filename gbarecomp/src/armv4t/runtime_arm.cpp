@@ -35,6 +35,9 @@ struct DispatchEntry {
     uint32_t addr;
     uint8_t thumb;
     uint8_t resume;
+    // The languages the entry belongs to (runtime_set_dispatch_language); 0:
+    // every one. A table generated without the field has this byte as padding, 0.
+    uint8_t langs;
     void (*fn)(void);
 };
 extern "C" const DispatchEntry kDispatchTable[];
@@ -664,9 +667,11 @@ extern "C" void arm_set_nzcv_sbc(uint32_t a, uint32_t b, uint32_t c_in, uint32_t
 
 namespace {
 
+uint8_t g_dispatch_language = 1u;
+
 // Binary-search a sorted DispatchEntry table for `pc` and current
 // instruction-set state. Same numeric addresses can have both ARM
-// and THUMB entries, so scan the equal-address run for CPSR.T.
+// and THUMB entries (and one per language), so scan the equal-address run.
 const DispatchEntry* lookup_in(const DispatchEntry* table, unsigned len,
                                uint32_t pc, bool thumb) {
     unsigned lo = 0, hi = len;
@@ -676,7 +681,8 @@ const DispatchEntry* lookup_in(const DispatchEntry* table, unsigned len,
         else                       hi = mid;
     }
     for (unsigned i = lo; i < len && table[i].addr == pc; ++i) {
-        if ((table[i].thumb != 0) == thumb) return &table[i];
+        if ((table[i].thumb != 0) == thumb &&
+            (table[i].langs == 0 || (table[i].langs & g_dispatch_language))) return &table[i];
     }
     return nullptr;
 }
@@ -733,6 +739,11 @@ const DispatchEntry* overlay_variant_lookup(uint32_t pc, bool thumb) {
 }
 
 }  // namespace
+
+extern "C" void runtime_set_dispatch_language(uint8_t bit) {
+    g_dispatch_language = bit;
+    for (DispatchCacheLine& line : g_dispatch_cache) line = DispatchCacheLine{};
+}
 
 extern "C" void runtime_register_overlay_variant(uint32_t runtime_start, uint32_t size,
                                                  uint32_t source_start, const void* table,

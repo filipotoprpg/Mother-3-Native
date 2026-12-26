@@ -11,7 +11,8 @@ namespace gbarecomp { struct HdScreenCatalog; }
 
 namespace mother3 {
 
-// The catalog for the PT-BR ROM (330c62de...), nullptr for any other ROM.
+// The catalog for the game that runs (its language's own pictures of the health
+// warning and of the translation's credits), nullptr for any other ROM.
 const gbarecomp::HdScreenCatalog* hd_boot_catalog(const char* builtin_sha1);
 
 }  // namespace mother3

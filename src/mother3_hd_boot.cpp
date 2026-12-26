@@ -1,15 +1,17 @@
-// MOTHER 3 PT-BR boot screens in HD: which native screen is on the picture,
+// MOTHER 3 boot screens in HD: which native screen is on the picture,
 // and how far its native fade has gone. Read-only: guest RAM/VRAM/PAL/IO are
 // only read, nothing is written, no input is consumed. Measurements and the
 // boot sequence: docs/HD_BOOT_SCREENS.md.
 //
-// Detection (all PT-BR boot screens are plain text BGs at scroll 0):
+// Detection (all boot screens are plain text BGs at scroll 0):
 //   gEngineMode (0x02004848)  13: health warning, 14: translation credits and
 //   then the GB Player logo (the original check screen, sub_0805ACF4), 10:
 //   company logos and the title (sub_08056740).
 //   The screen is the hash of the visible map rows (20 rows x 32 entries) of
-//   its BG, so a ROM with other pictures simply is not recognised (fails
-//   closed to the original picture).
+//   its BG. The maps are the same in the three languages (round 50, measured:
+//   only the tiles differ); the two screens with words, the health warning and
+//   the translation's credits, have a picture per language, and a missing one
+//   leaves that screen native. The Japanese game has no credits screen.
 //
 // Fade (white or black, reproduced over the HD image frame by frame):
 //   * forced blank (DISPCNT bit 7) is a white picture;
@@ -22,15 +24,16 @@
 
 #include "gba_bus.h"
 #include "hd_screens.h"
+#include "mother3_language.h"
 #include "runtime.h"
 #include "runtime_bus_bridge.h"
+#include "ui_text.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
+#include <iterator>
 
 namespace mother3 {
 namespace {
@@ -56,6 +59,11 @@ const gbarecomp::HdScreenDesc kScreens[kScreenCount] = {
     {"brownie_brown", "06_brownie_brown.png", false},
     {"hal_laboratory", "07_hal_laboratory.png", false},
     {"title_logo", "08_title.png", true},
+};
+// The words of the first two in the other languages (manifest section, file).
+const gbarecomp::HdScreenDesc kWords[2][2] = {
+    {{"health_warning_en", "01_health_warning_en.png", false}, {"translation_credits_en", "02_translation_credits_en.png", false}},
+    {{"health_warning_ja", "01_health_warning_ja.png", false}, {"translation_credits_ja", "02_translation_credits_ja.png", false}},
 };
 
 constexpr std::uint32_t kEngineMode = 0x02004848;
@@ -250,27 +258,29 @@ bool hd_boot_frame(const gbarecomp::ExtendedViewFrameInfo* info, gbarecomp::HdSc
     return true;
 }
 
-const gbarecomp::HdScreenCatalog kCatalog = [] {
+gbarecomp::HdScreenCatalog make_catalog() {
+    static gbarecomp::HdScreenDesc screens[kScreenCount];
+    std::copy(std::begin(kScreens), std::end(kScreens), screens);
+    if (const int l = lang::current(); l != lang::kPortuguese)
+        std::copy(std::begin(kWords[l - 1]), std::end(kWords[l - 1]), screens);
     gbarecomp::HdScreenCatalog c;
-    c.screens = kScreens;
+    c.screens = screens;
     c.count = kScreenCount;
     c.dir = "assets/hd/boot";
     c.manifest = "manifest.ini";
     c.setting_key = "hd_boot_screens";
-    c.menu_label = "Telas de abertura em HD";
-    c.menu_help = "Mostra a abertura do jogo (avisos, logotipos e tela de título) em alta resolução.";
+    c.menu_label = gbarecomp::tr("Telas de abertura em HD");
+    c.menu_help = gbarecomp::tr("Mostra a abertura do jogo (avisos, logotipos e tela de título) em alta resolução.");
     c.frame = hd_boot_frame;
     return c;
-}();
+}
 
 }  // namespace
 
 const gbarecomp::HdScreenCatalog* hd_boot_catalog(const char* sha1) {
-    static const char kPtbr[] = "330c62deaf9d285ce316e13a65feb784cec9030f";
-    if (!sha1 || std::strlen(sha1) != sizeof(kPtbr) - 1) return nullptr;
-    for (std::size_t i = 0; kPtbr[i]; ++i)
-        if (std::tolower(static_cast<unsigned char>(sha1[i])) != kPtbr[i]) return nullptr;
-    return &kCatalog;
+    if (!lang::game(sha1)) return nullptr;
+    static const gbarecomp::HdScreenCatalog catalog = make_catalog();
+    return &catalog;
 }
 
 }  // namespace mother3

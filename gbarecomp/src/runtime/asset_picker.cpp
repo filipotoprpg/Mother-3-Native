@@ -1,6 +1,7 @@
 // asset_picker.cpp — see asset_picker.h.
 
 #include "asset_picker.h"
+#include "ui_text.h"
 
 #include <cctype>
 #include <cstdio>
@@ -131,10 +132,8 @@ AssetResult load_and_validate(const std::string& path,
         return r;
     }
     if (spec.expected_size != 0 && r.bytes.size() != spec.expected_size) {
-        std::ostringstream oss;
-        oss << spec.display_name << ": o arquivo tem " << r.bytes.size()
-            << " bytes, e deveria ter " << spec.expected_size << ".";
-        r.error = oss.str();
+        r.error = tr_fill("{0}: o arquivo tem {1} bytes, e deveria ter {2}.",
+                          {spec.display_name, std::to_string(r.bytes.size()), std::to_string(spec.expected_size)});
         return r;
     }
     r.sha1_hex = gba::sha1(r.bytes.data(), r.bytes.size()).hex();
@@ -236,7 +235,7 @@ AssetResult resolve_asset(const std::string& argv_path,
         auto r = load_and_validate(picked, spec);
         if (!r.ok) {
             show_dialog(spec.display_name,
-                        r.error + "\n\nEscolha outro arquivo.",
+                        r.error + "\n\n" + tr("Escolha outro arquivo."),
                         MB_OK | MB_ICONERROR);
             continue;
         }

@@ -12,6 +12,8 @@
 
 #include "gba_bus.h"
 #include "ini_section.h"
+#include "ui_text.h"
+#include "mother3_language.h"
 #include "mod_function_hooks.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
@@ -19,6 +21,7 @@
 
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
+#include "ui_wrap.h"
 #endif
 
 #include <algorithm>
@@ -32,7 +35,6 @@
 namespace mother3::audiomix {
 namespace {
 
-constexpr const char* kPtbrSha1 = "330c62deaf9d285ce316e13a65feb784cec9030f";
 constexpr const char* kHookId = "mother3.audio-mix";
 constexpr std::uint32_t kTrkVolPitSet = 0x080903E8u;
 constexpr std::uint32_t kMPlayTable = 0x08120E1Cu;   // 10 entries of 12 bytes: info, tracks, count
@@ -379,10 +381,7 @@ int parse_pct(const std::string& s, int fallback) {
 }  // namespace
 
 void enable(const char* rom_sha1, const char* config_path) {
-    if (!rom_sha1) return;
-    std::string sha(rom_sha1);
-    for (char& ch : sha) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-    if (sha != kPtbrSha1) return;
+    if (!lang::game(rom_sha1)) return;
     g_enabled = true;
     g_config = config_path ? config_path : "";
     if (!g_config.empty()) {
@@ -463,13 +462,13 @@ void draw_audio_items() {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::BeginTooltip();
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-            ImGui::TextUnformatted(tip);
+            gbarecomp::ui_text(tip);
             ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
     };
-    slider("Música", g_music, "Volume das músicas do jogo (mapa, batalhas, cenas), dentro do volume geral.");
-    slider("Efeitos sonoros", g_sfx, "Volume dos efeitos sonoros (passos, menus, golpes, diálogos), dentro do volume geral.");
+    slider(gbarecomp::tr("Música"), g_music, gbarecomp::tr("Volume das músicas do jogo (mapa, batalhas, cenas), dentro do volume geral."));
+    slider(gbarecomp::tr("Efeitos sonoros"), g_sfx, gbarecomp::tr("Volume dos efeitos sonoros (passos, menus, golpes, diálogos), dentro do volume geral."));
 }
 #endif
 

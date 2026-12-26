@@ -158,3 +158,11 @@ note = "IWRAM-resident copy of SoundMainRAM"
 start = 0x08000004
 end   = 0x080000C0
 note  = "cartridge header (logo, title, checksums)"
+
+# ── Mod seams ────────────────────────────────────────────────────────
+# The hooks shared with the other languages are in ../port_hooks.toml.
+
+[[mod_function_hook]]
+addr = 0x0812A58C
+mode = "thumb"
+note = "is_hard_mode (English patch v1.3: player name == 'HARD MODE'): 'Modo dificil' answers yes at any time (src/mother3_challenges.cpp)"

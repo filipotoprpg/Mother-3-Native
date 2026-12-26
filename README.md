@@ -1,10 +1,16 @@
 # Mother 3 Native
 
-**MOTHER 3 rodando nativo no Windows, em português e em widescreen de verdade.**
+**MOTHER 3 rodando nativo no Windows, em português, inglês ou japonês e em widescreen de verdade.**
 
 Não é emulador: o código do jogo foi convertido em um programa de PC. A imagem original de 240×160 continua igual, e o mundo, as batalhas e os menus foram estendidos até as bordas da sua tela.
 
 ![O jogo no Game Boy Advance e no Mother 3 Native, lado a lado](docs/media/comparacao.gif)
+
+## Idiomas
+
+O menu **Language** troca o jogo inteiro e o menu do port: textos, letreiros e telas de abertura. Os saves funcionam nos três idiomas.
+
+![O jogo e o menu em português, inglês e japonês](docs/media/idiomas.gif)
 
 ## Zoom
 
@@ -53,6 +59,7 @@ O seu perfil mostra o capítulo, o lugar ou a batalha em que você está e há q
 | | Game Boy Advance | Mother 3 Native |
 |---|---|---|
 | **Imagem** | 240×160 | 3:2, 16:9, 21:9, 32:9 ou ajustada à janela, com três níveis de zoom |
+| **Idioma** | Um por cartucho | Português, inglês e japonês no menu, com os mesmos saves |
 | **Abertura** | Resolução original | Telas em HD |
 | **Saves** | 2 espaços | 99 espaços, um deles com salvamento automático |
 | **Mapa** | Tela separada | Também aparece sobre o jogo ao segurar R |
@@ -65,7 +72,7 @@ O seu perfil mostra o capítulo, o lugar ou a batalha em que você está e há q
 
 1. Baixe o instalador em [Releases](../../releases).
 2. Indique a **ROM japonesa** de MOTHER 3 e a **BIOS do GBA**.
-3. Clique em **Instalar**. A tradução em português é aplicada automaticamente.
+3. Clique em **Instalar**. As traduções são aplicadas automaticamente e o jogo já vem nos três idiomas.
 
 Para atualizar depois, use **Ajuda > Verificar atualizações** no menu do jogo. Os saves e as configurações continuam os mesmos.
 
@@ -88,7 +95,7 @@ Este projeto só existe por causa do trabalho destas pessoas. A lista completa e
 
 - **MOTHER 3**: Shigesato Itoi, Nintendo, Brownie Brown e HAL Laboratory.
 - **Tradução em português**: equipe [EarthBound Brasil](http://www.earthboundbrasil.com), com Alex Foffano e Jared Morgan.
-- **Tradução em inglês**: [Tomato e equipe](http://mother3.fobby.net), que também ajudaram a versão em português.
+- **Tradução em inglês**: [Tomato, JeffMan, Chewy e equipe](http://mother3.fobby.net), que também ajudaram a versão em português. A v1.3, usada aqui, é de lorenzoone.
 - **gbarecomp e EmeraldRecomp**, a tecnologia que torna o port possível: [Matthew Stanley (mstan)](https://github.com/mstan) e colaboradores.
 - **Mother3Recomp**, o projeto de onde este partiu: [agray0425](https://github.com/agray0425/Mother3Recomp).
 - **Descompilação de MOTHER 3**: [Kurausukun](https://github.com/Kurausukun/mother3) e colaboradores.

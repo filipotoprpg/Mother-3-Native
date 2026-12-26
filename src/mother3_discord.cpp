@@ -5,20 +5,20 @@
 //   9 pause menus, 10..14 logo / title / file select / naming.
 // - Chapter: the game's progression flags (see chapter() below).
 // - Place: the debug menu's map name table (translated): u16 offsets for
-//   rooms 0..998 at ROM 0x08D1EEC0, strings at 0x08D1F690; u16 characters,
-//   c < 0x5F is ASCII c + 0x20 (0x40 a space), 0xFF01 separates the area
-//   from the spot, 0xFFFF ends; accented letters 0x63 Á, 0x81 á, 0x83 ã,
-//   0x87 ç, 0x89 é, 0x8A ê, 0x8D í, 0x93 ó, 0x94 ô, 0x99 ú.
+//   rooms 0..998 at ROM 0x08D1EEC0, strings at 0x08D1F690 (the same in the
+//   three languages; mother3_rom_font.h reads them).
 //   Current room: gGame+0x67AC (0x0200C3AC).
 // - Enemy: gEncounter (0x020047E0): byte 0 == 1 -> battle group u16 at +0xA
 //   (gBattleGroupTable ROM 0x080EC930, 16-byte records: count at +1, ids at
-//   +2); else the enemy ids as u16 from +0xC (low byte = id). Names: ROM
-//   0x08D23498, 20 u16 per enemy, 330 entries.
+//   +2); else the enemy ids as u16 from +0xC (low byte = id). Names:
+//   romfont::enemy_names(), 330 entries.
 #include "mother3_discord.h"
 
 #include "gba_bus.h"
 #include "ini_section.h"
+#include "mother3_rom_font.h"
 #include "runtime_bus_bridge.h"
+#include "ui_text.h"
 
 #include <atomic>
 #include <chrono>
@@ -43,9 +43,8 @@ std::atomic<bool> g_started{false};
 std::string g_client_id;
 
 constexpr std::uint32_t kEngineMode = 0x4848, kSave = 0x4860, kRoom = 0xC3AC, kEncounter = 0x47E0;
-constexpr std::uint32_t kRoomNames = 0x00D1EEC0, kRoomStrings = 0x00D1F690;   // ROM offsets
-constexpr std::uint32_t kGroups = 0x000EC930, kEnemyNames = 0x00D23498;
-constexpr int kRooms = 999, kEnemies = 330;
+constexpr std::uint32_t kGroups = 0x000EC930;   // ROM offset
+constexpr int kEnemies = 330;
 
 struct Mem {
     const std::uint8_t* ewram = nullptr;
@@ -56,41 +55,10 @@ struct Mem {
     unsigned r16(std::uint32_t off) const { return off + 1 < rom_size ? rom[off] | (rom[off + 1] << 8) : 0xFFFF; }
 };
 
-void put_utf8(std::string& s, unsigned cp) {
-    if (cp < 0x80) s += char(cp);
-    else { s += char(0xC0 | (cp >> 6)); s += char(0x80 | (cp & 0x3F)); }
-}
-
-// One game string (u16 characters) as UTF-8; 0xFF01 becomes " - ".
-std::string decode(const Mem& m, std::uint32_t off, int max_chars) {
-    std::string s;
-    for (int k = 0; k < max_chars; ++k) {
-        const unsigned c = m.r16(off + 2u * unsigned(k));
-        if (c == 0xFFFF) break;
-        if (c == 0xFF01) { s += " - "; continue; }
-        if (c == 0x40 || c == 0x00) { s += ' '; continue; }
-        if (c < 0x5F) { s += char(c + 0x20); continue; }
-        switch (c) {
-        case 0x63: put_utf8(s, 0xC1); break;
-        case 0x99: put_utf8(s, 0xFA); break;
-        default:
-            if (c >= 0x80 && c <= 0x9F) put_utf8(s, c + 0x60);   // Latin-1 lower letters
-            break;
-        }
-    }
-    return s;
-}
-
-std::string room_name(const Mem& m, unsigned room) {
-    if (room >= unsigned(kRooms) || kRoomStrings >= m.rom_size) return {};
-    const unsigned off = m.r16(kRoomNames + 2u * room);
-    if (off >= 0x4000) return {};
-    return decode(m, kRoomStrings + off, 60);
-}
-
 std::string enemy_name(const Mem& m, unsigned id) {
-    if (id == 0 || id >= unsigned(kEnemies) || kEnemyNames >= m.rom_size) return {};
-    return decode(m, kEnemyNames + 40u * id, 20);
+    if (id == 0 || id >= unsigned(kEnemies)) return {};
+    const romfont::Names n = romfont::enemy_names();
+    return romfont::text(m.rom, m.rom_size, n.first + 2u * unsigned(n.chars) * id, n.chars);
 }
 
 // The game's own chapter (System::getGameProgression, 0x0805D64C): progression
@@ -201,18 +169,18 @@ bool sample(Presence* out, std::string* last_place) {
     Mem m{bus->ewram_ptr(), bus->rom_ptr(), bus->rom_size()};
     const unsigned eng = m.u8(kEngineMode);
     const std::uint32_t playtime = m.u16(kSave + 0x210) | (std::uint32_t(m.u16(kSave + 0x212)) << 16);
-    if (mother3::gameover_screen_active()) { *out = {"Fim de Jogo", ""}; return true; }
-    if (eng >= 10 || playtime == 0) { *out = {"Tela Título", ""}; return true; }
-    const std::string ch = "Capítulo " + std::to_string(chapter(m));
+    if (mother3::gameover_screen_active()) { *out = {gbarecomp::tr("Fim de Jogo"), ""}; return true; }
+    if (eng >= 10 || playtime == 0) { *out = {gbarecomp::tr("Tela Título"), ""}; return true; }
+    const std::string ch = gbarecomp::tr_fill("Capítulo {0}", {std::to_string(chapter(m))});
     if (eng == 8) {
         const std::string foe = first_enemy(m);
-        *out = {ch, foe.empty() ? std::string("Batalhando") : "Batalhando contra " + foe};
+        *out = {ch, foe.empty() ? std::string(gbarecomp::tr("Batalhando")) : gbarecomp::tr_fill("Batalhando contra {0}", {foe})};
         return true;
     }
     // Field (0..7) and pause menus (9): the last named place (cutscene-only
     // rooms have no name).
     if (eng <= 7) {
-        const std::string place = room_name(m, m.u16(kRoom));
+        const std::string place = romfont::place_name(m.rom, m.rom_size, m.u16(kRoom));
         if (!place.empty()) *last_place = place;
     }
     *out = {ch, *last_place};

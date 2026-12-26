@@ -2,8 +2,10 @@
 //
 // - Modo difícil: the PT-BR ROM's own Hard Mode (enemies with twice the HP and
 //   four times the speed, normally only for a player named "HARD MODE") on at
-//   any time. Hook: the name check at 0x08134A0E answers yes. Off: the name
-//   check runs as usual (naming yourself HARD MODE still works).
+//   any time. Hook: the name check at 0x08134A0E (English 0x0812A58C) answers
+//   yes. Off: the name check runs as usual (naming yourself HARD MODE still
+//   works). It is the translations' own code: the Japanese game has none, so
+//   there the enemies' table itself carries the higher values meanwhile.
 // - Jogatina nível 1: no experience from battles or scripts, every fighting
 //   character (Flint, Lucas, Duster, Kumatora, Boney, Salsa, Claus) at level 1
 //   for the whole game, joins included. Hooks: tellExperience 0x08060B54 (no
@@ -14,9 +16,15 @@
 // Both persisted in config.ini [Enhancements] (hard_mode, level1_run).
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
+
 namespace mother3::challenges {
 
 void enable(const char* sha1);
+// The cartridge's bytes in memory (from RunOptions::rom_fixups).
+void set_rom(std::uint8_t* rom, std::size_t size);
 bool hard_mode();
 void set_hard_mode(bool on);
 bool level1_run();

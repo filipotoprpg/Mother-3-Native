@@ -34,6 +34,8 @@ public:
     // index yet. Returns false only when the battery path is empty.
     bool open(const std::filesystem::path& battery_save, const std::string& rom_sha1,
               int chip_plus4);
+    // Each record read from its file, before anyone sees it (the file stays as it is).
+    void (*on_read)(SlotRecord&) = nullptr;
     bool is_open() const { return open_; }
     const std::filesystem::path& directory() const { return dir_; }
     const std::filesystem::path& battery_path() const { return battery_; }

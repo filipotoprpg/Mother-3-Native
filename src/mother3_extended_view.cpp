@@ -1384,6 +1384,7 @@ const char* view_status_name(ViewStatus status) {
 bool select_rom(const char* sha1) {
     static const char* const kSupported[] = {
         "4f0f493e12c2a8c61b2d809af03f7abf87a85776", // MOTHER 3 (JPN)
+        "306fb8874533b0fd0796208faa8bed2db4ae77fb", // MOTHER 3 English v1.3 (Tomato and team)
         "330c62deaf9d285ce316e13a65feb784cec9030f", // MOTHER 3 PT-BR (EarthBound Brasil v1.0)
     };
     g_rom_ok = false;

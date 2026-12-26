@@ -34,7 +34,7 @@ if (-not (Test-Path "build\build.ninja")) {
 
 if ($Regen) {
     $v = @{ "Mother3RecompEN" = @("mother3en", "roms\mother3_en.gba");
-            "Mother3Recomp"   = @("mother3",   "roms\Mother3_Jpn.gba");
+            "Mother3Recomp"   = @("mother3",   "roms\mother3_jpn.gba");
             "Mother3RecompPTBR" = @("mother3ptbr", "roms\mother3_ptbr.gba") }[$Target]
     cmake --build build --target gba_recompile
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -48,14 +48,36 @@ if ($Regen) {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $configure = $true
     }
+    # The Portuguese target carries the three languages (Language): the other
+    # two games are converted beside it and only what differs is added.
+    if ($Target -eq "Mother3RecompPTBR") {
+        foreach ($l in @(@("en", "mother3en", "roms\mother3_en.gba"), @("ja", "mother3", "roms\mother3_jpn.gba"))) {
+            $o = Join-Path $root "build\languages\$($l[0])"
+            New-Item -ItemType Directory -Force $o | Out-Null
+            Push-Location (Join-Path $root "variants\$($l[1])")
+            try {
+                & $recomp --rom $l[2] `
+                    --config game.toml --config ..\port_hooks.toml --config symbols\mother3_jpn.toml `
+                    --symbols symbols\imported_symbols.tsv `
+                    --data-symbols symbols\imported_data_symbols.tsv `
+                    --out $o --output-prefix "$($l[0])_" --max-functions 65536
+                if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            } finally { Pop-Location }
+        }
+    }
     Push-Location (Join-Path $root "variants\$($v[0])")
     try {
         & $recomp --rom $v[1] `
-            --config game.toml --config symbols\mother3_jpn.toml `
+            --config game.toml --config ..\port_hooks.toml --config symbols\mother3_jpn.toml `
             --symbols symbols\imported_symbols.tsv `
             --data-symbols symbols\imported_data_symbols.tsv `
             --out generated --max-functions 65536
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($Target -eq "Mother3RecompPTBR") {
+            python (Join-Path $root "tools\share_languages.py") generated `
+                "en=$root\build\languages\en" "ja=$root\build\languages\ja"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
         # Overlay-slot variants (slots\*.toml): one routine copied into a RAM
         # slot shared with others, each recompiled at the slot's addresses
         # under its own prefix (see slots\*.toml and gbarecomp

@@ -3,6 +3,7 @@
 
 #include "gba_bus.h"
 #include "mod_function_hooks.h"
+#include "mother3_language.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
 #include "save_seams.h"
@@ -29,7 +30,23 @@ struct SecretPatch {
 };
 #include "mother3_secret_room_data.inc"
 
-constexpr const char* kPtbrSha1 = "330c62deaf9d285ce316e13a65feb784cec9030f";
+// One table per ROM of the game (its languages): the same room, each with its
+// own texts, free space and names; and where its item descriptions are.
+struct Version {
+    const SecretPatch* patches;
+    std::size_t count;
+    const std::uint16_t* egg;          // the egg's description
+    std::size_t egg_bytes;
+    std::uint32_t offsets, data, len;  // the description table and its texts
+};
+const Version& version() {
+    static const Version v[lang::kLanguages] = {
+        {kSecretPatches_pt, std::size(kSecretPatches_pt), kEggText_pt, sizeof(kEggText_pt), 0x08CFE2A8u, 0x08CFE4A8u, 0x6570u},
+        {kSecretPatches_en, std::size(kSecretPatches_en), kEggText_en, sizeof(kEggText_en), 0x08CFE2A8u, 0x08CFE4A8u, 0x6374u},
+        {kSecretPatches_ja, std::size(kSecretPatches_ja), kEggText_ja, sizeof(kEggText_ja), 0x08D23494u, 0x08D23694u, 0x3C74u},
+    };
+    return v[lang::current()];
+}
 constexpr const char* kHookId = "mother3.secret-room";
 constexpr std::uint32_t kTransition = 0x08004660u;   // sub_08004660(fade): the transition executor
 constexpr std::uint32_t kActionHealHp = 0x08079870u; // Action::action_f8 (HealHP)
@@ -406,11 +423,7 @@ void old_state_tree() {
 }  // namespace
 
 void enable(const char* sha1) {
-    if (!sha1) return;
-    char low[48] = {};
-    for (std::size_t i = 0; i + 1 < sizeof(low) && sha1[i]; ++i)
-        low[i] = (sha1[i] >= 'A' && sha1[i] <= 'F') ? char(sha1[i] - 'A' + 'a') : sha1[i];
-    g_enabled = std::strcmp(low, kPtbrSha1) == 0;
+    g_enabled = lang::game(sha1);
     // (tests) always: every pass; never: no pass (the room data still in); 0: all off
     if (const char* e = std::getenv("MOTHER3_SECRET_ROOM"); e && *e)
         g_force = (std::strcmp(e, "always") == 0 || *e == '1') ? 1
@@ -425,7 +438,9 @@ void apply_rom(std::uint8_t* rom, std::size_t size) {
     static const bool on = [] { const char* e = std::getenv("MOTHER3_SECRET_ROOM"); return !(e && *e == '0'); }();
     if (!on) return;
     // every patch checks its bytes first: all or nothing
-    for (const auto& p : kSecretPatches) {
+    const Version& v = version();
+    for (std::size_t k = 0; k < v.count; ++k) {
+        const SecretPatch& p = v.patches[k];
         const std::size_t off = p.addr - 0x08000000u;
         if (off + p.n > size) return;
         for (std::uint32_t i = 0; i < p.n; ++i) {
@@ -436,28 +451,24 @@ void apply_rom(std::uint8_t* rom, std::size_t size) {
             }
         }
     }
-    for (const auto& p : kSecretPatches) std::memcpy(rom + (p.addr - 0x08000000u), p.after, p.n);
+    for (std::size_t k = 0; k < v.count; ++k) std::memcpy(rom + (v.patches[k].addr - 0x08000000u), v.patches[k].after, v.patches[k].n);
     g_patched = true;
     // Ovo's description: the description table moved to free space with one more string
-    // (offsets 0x08CFE2A8 (256 u16) and data 0x08CFE4A8..0x08D04A18, through misctext blob
-    // 0x08D1EE78 entries 3/4: u32 offsets relative to the blob)
-    constexpr std::uint32_t kOffs = 0x08CFE2A8u, kData = 0x08CFE4A8u, kDataLen = 0x6570u;
+    // (256 u16 offsets, then the texts; found through misctext blob 0x08D1EE78 entries 3/4:
+    // u32 offsets relative to the blob)
+    const std::uint32_t kOffs = v.offsets, kData = v.data, kDataLen = v.len;
     constexpr std::uint32_t kNewOffs = 0x09FC8000u, kNewData = 0x09FC8200u, kBlob = 0x08D1EE78u;
-    static const std::uint16_t kDesc[] = {0x35, 0x4D, 0x40, 0x4F, 0x56, 0x4F, 0x40, 0x4D, 0x49, 0x53, 0x54, 0x45, 0x52, 0x49,
-                                          0x4F, 0x53, 0x4F, 0x0E, 0xFF01, 0x32, 0x45, 0x53, 0x54, 0x41, 0x55, 0x52, 0x41, 0x40,
-                                          0x54, 0x4F, 0x44, 0x4F, 0x40, 0x4F, 0x40, 0x28, 0x30, 0x40, 0x45, 0x40, 0x30, 0x30,
-                                          0x40, 0x44, 0x4F, 0x40, 0x47, 0x52, 0x55, 0x50, 0x4F, 0x0E, 0xFFFF};
     auto at = [&](std::uint32_t a) { return rom + (a - 0x08000000u); };
     auto rd32 = [&](std::uint32_t a) { std::uint32_t v; std::memcpy(&v, at(a), 4); return v; };
-    const std::size_t need = 0x200 + kDataLen + sizeof(kDesc);
-    bool free_ok = rd32(kBlob + 0x10) == 0xFFFDF430u && rd32(kBlob + 0x14) == 0xFFFDF630u;
+    const std::size_t need = 0x200 + kDataLen + v.egg_bytes;
+    bool free_ok = rd32(kBlob + 0x10) == kOffs - kBlob && rd32(kBlob + 0x14) == kData - kBlob;
     for (std::size_t i = 0; i < need && free_ok; ++i) free_ok = at(kNewOffs)[i] == 0xFF;
     if (free_ok) {
         std::memcpy(at(kNewOffs), at(kOffs), 0x200);
         std::memcpy(at(kNewData), at(kData), kDataLen);
         const std::uint16_t off207 = std::uint16_t(kDataLen);
         std::memcpy(at(kNewOffs + 2 * 207), &off207, 2);
-        std::memcpy(at(kNewData + kDataLen), kDesc, sizeof(kDesc));
+        std::memcpy(at(kNewData + kDataLen), v.egg, v.egg_bytes);
         const std::uint32_t o3 = kNewOffs - kBlob, o4 = kNewData - kBlob;
         std::memcpy(at(kBlob + 0x10), &o3, 4);
         std::memcpy(at(kBlob + 0x14), &o4, 4);

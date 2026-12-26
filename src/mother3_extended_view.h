@@ -10,8 +10,8 @@
 //
 // Data formats, addresses and verification method:
 //   docs/WIDESCREEN_MOTHER3.md (and the research notes it cites).
-// Hash-gated: only the JP (4f0f493e...) and PT-BR (330c62de...) ROMs, whose
-// overworld code/RAM layout is byte-identical, enable the feature.
+// Hash-gated: only the game's own ROMs (Japanese, the PT-BR and the English
+// v1.3 translations), whose overworld code/RAM layout is the same, enable it.
 
 #include <array>
 #include <cstddef>

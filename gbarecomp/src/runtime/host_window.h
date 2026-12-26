@@ -287,7 +287,10 @@ public:
     // grid of `pixel_em` font pixels per em. No font file and no installed
     // font is involved. When a character the menus need is missing, the atlas
     // is cleared and false is returned (load another font then).
-    bool load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph);
+    // `characters` (UTF-8): more of them to load; `scale`: screen pixels per
+    // font pixel at 1080p.
+    bool load_ui_pixel_font(int pixel_em, UiPixelGlyphFn glyph, const std::string& characters = {},
+                            float scale = 1.5f);
     float ui_scale() const;
     // Name of the bar's default toggle key, "F10". The live bindings are in
     // input_bindings() (kActToggleMenu).

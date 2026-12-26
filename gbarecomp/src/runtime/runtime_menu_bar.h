@@ -46,6 +46,8 @@ struct MenuBarHooks {
     // (HostWindow::load_ui_pixel_font). font_path stays the fallback.
     int font_pixel_em = 0;
     bool (*font_pixel_glyph)(unsigned codepoint, UiPixelGlyph* out) = nullptr;
+    std::string (*font_characters)() = nullptr;
+    float font_pixel_scale = 1.5f;
     std::function<void()> request_quit;
     // Jogo > Reiniciar jogo, after the player confirmed: the runner restarts
     // the game at its next safe point (power-on state; the battery save is
@@ -82,6 +84,8 @@ struct MenuBarHooks {
     bool (*game_windows_back)() = nullptr;   // B, the menu key: close a game window
     bool (*game_quit_requested)() = nullptr;
     const char* about_line = nullptr;        // Ajuda > Sobre
+    const char* game_last_menu_title = nullptr;   // RunOptions::ui_game_last_menu_*
+    void (*game_last_menu_draw)() = nullptr;
     // RunOptions::button_code: Ajuda > Sobre shows it under this label.
     const std::uint8_t* button_code = nullptr;
     std::size_t button_code_length = 0;

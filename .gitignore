@@ -84,7 +84,7 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# Claude auto-memory (per-user, never committed).
+# Per-user notes (never committed).
 memory/
 
 # README showcase screenshots (override the *.png ignore above)

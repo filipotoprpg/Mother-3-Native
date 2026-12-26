@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "mother3_challenges.h"
 #include "mother3_secret_room.h"
 
 namespace mother3 {
@@ -101,6 +102,7 @@ void text_fixups(std::uint8_t* rom, std::size_t size) {
 }  // namespace
 
 void rom_fixups(std::uint8_t* rom, std::size_t size) {
+    challenges::set_rom(rom, size);
     static const bool on = [] { const char* e = std::getenv("MOTHER3_ROM_FIXUPS"); return !(e && *e == '0'); }();
     if (!on || !rom) return;
     for (const auto& f : kFixes) {
