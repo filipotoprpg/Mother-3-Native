@@ -87,11 +87,11 @@ Made for 64-bit Windows (tested on Windows 10).
 
 ## Build
 
-The steps are in [docs/COMPILAR.md](docs/COMPILAR.md) (in Portuguese).
+The steps are in [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Credits
 
-This project only exists because of the work of these people. The full list is in [CREDITOS.md](CREDITOS.md) (in Portuguese).
+This project only exists because of the work of these people. The full list is in [CREDITS.md](CREDITS.md).
 
 - **MOTHER 3**: Shigesato Itoi, Nintendo, Brownie Brown and HAL Laboratory.
 - **English translation**: [Tomato, JeffMan, Chewy and team](http://mother3.fobby.net), who also helped with the Portuguese version. The v1.3 used here is by lorenzoone.
