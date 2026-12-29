@@ -206,6 +206,19 @@ Map bg_map(const ViewMemory& m, unsigned cnt) {
     return Map{m, ((cnt >> 8) & 31u) * 0x800u, ((cnt >> 2) & 3u) * 0x4000u};
 }
 
+// The bar entry of the dialogue window's map. (round 51) A chapter's title card
+// leaves entry (0, 0) empty, an 8x8 hole in the letterbox's corner that stays
+// until the next message rewrites the map (the same hole as detect()'s round 16
+// note). Read there, the bar was a transparent tile, so every canvas cell of an
+// empty window differed from it and counted as text: chapter 3's opening (room
+// 29, the desert) had the empty box, a black block 240 px wide, over the bottom
+// of the picture until Fassad's first message. MOTHER3_WS_BAR_HOLE=0: old.
+bool bar_hole(const Map& bg0) {
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_BAR_HOLE"); return !(e && *e == '0'); }();
+    return on && bg0.transparent(bg0.at(0, 0)) && bg0.at(0, 1) == bg0.at(0, 15) && bg0.opaque(bg0.at(0, 15));
+}
+std::uint16_t bar_entry(const Map& bg0) { return bar_hole(bg0) ? bg0.at(0, 15) : bg0.at(0, 0); }
+
 // The dialogue window's BG0 map (SB12), independent of the raster split:
 // map rows 0-1 (top bar) and 14-15 (box top) one opaque entry across cols
 // 0-29, rows 16-19 the text canvas, one run of consecutive tiles per row 32
@@ -222,11 +235,12 @@ Map bg_map(const ViewMemory& m, unsigned cnt) {
 // (at least one the entry), rows 2-13 transparent across cols 0-29.
 bool dialogue_map(const Map& bg0, bool* init) {
     *init = false;
-    const std::uint16_t bar = bg0.at(0, 0);
+    const bool hole = bar_hole(bg0);
+    const std::uint16_t bar = bar_entry(bg0);
     if (!bg0.opaque(bar)) return false;
     for (int r : {0, 1, 14, 15})
         for (int c = 0; c < 30; ++c)
-            if (bg0.at(r, c) != bar) return false;
+            if (bg0.at(r, c) != bar && !(hole && r == 0 && c == 0)) return false;
     // The canvas run's first entry, from the first canvas row not reset yet.
     int canvas = -1;
     for (int r = 16; r < 20 && canvas < 0; ++r)
@@ -414,7 +428,7 @@ bool HudView::dialogue_text(const ViewMemory& m) const {
         if (listed && int(a0 & 0xFF) >= split_ && int(a0 & 0xFF) < 160) return true;
     }
     const Map bg0 = bg_map(m, kFieldBg0Cnt);
-    const std::uint16_t bar = bg0.at(0, 0);
+    const std::uint16_t bar = bar_entry(bg0);
     const std::uint8_t* blank = bg0.tile(bar);
     if (!blank) return true;  // fail open: today's look
     for (int r = kCanvasRow0; r < kCanvasRowEnd; ++r)
@@ -438,7 +452,7 @@ unsigned HudView::text_parts(const ViewMemory& m) const {
         else if ((pal == 15 && tile >= 0x2C0 && tile < 0x380) || (pal == 12 && tile >= 0x380 && tile < 0x3C0)) r |= 2;
     }
     const Map bg0 = bg_map(m, kFieldBg0Cnt);
-    const std::uint16_t bar = bg0.at(0, 0);
+    const std::uint16_t bar = bar_entry(bg0);
     const std::uint8_t* blank = bg0.tile(bar);
     if (!blank) return r | 4;
     for (int y = kCanvasRow0; y < kCanvasRowEnd; ++y)
@@ -460,7 +474,7 @@ bool HudView::dialogue_still_up(const ViewMemory& m) const {
     if ((m.io16(0x08) & ~kBg0CntIgnored) != kFieldBg0Cnt) return false;
     if (m.u8(kWindowAnim + 1) == 1 && (m.u8(kWindowAnim + 2) & 2)) return false;
     const Map bg0 = bg_map(m, kFieldBg0Cnt);
-    const std::uint16_t bar = bg0.at(0, 0);
+    const std::uint16_t bar = bar_entry(bg0);
     if (!bg0.opaque(bar)) return false;
     for (int c = 1; c < 30; ++c)
         if (bg0.at(0, c) != bar) return false;

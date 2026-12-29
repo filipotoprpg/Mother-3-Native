@@ -275,6 +275,7 @@ private:
     std::array<FieldLayerInfo, 4> left_room_{};
     std::array<std::array<int, 6>, 4> left_camera_{};
     static constexpr int kLayerOffHold = 2;
+    mutable std::array<bool, 4> shaken_{};   // (round 51) native_stale's last answer for the layer was a shake's
     std::array<bool, 4> was_room_{};      // the layer was a Room layer when last shown
     std::array<int, 4> glitch_{};         // (round 28) frames in a row a Room layer failed its lock (kept)
     std::array<FieldLayerInfo, 4> last_room_{};   // (round 28) its last verified Room placement
@@ -342,6 +343,7 @@ private:
     // tile col] for the rows outside its streamed window (pan shift applied).
     std::array<std::array<std::array<std::uint16_t, 32>, 32>, 4> window_rows_{};
     // tile() past the memo: the entry of world tile (wtx, wty) of layer bg.
+    bool past_edge(int bg, int wtx, int wty, std::uint16_t* entry) const;   // (round 51) a shake past the map's edge
     bool tile_lookup(int bg, const FieldLayerInfo& info, int wtx, int wty, bool native, std::uint16_t* entry) const;
     std::array<int, 4> first_col_{}, first_row_{};
     std::array<int, 4> table_cols_{}, table_rows_{};
@@ -400,6 +402,11 @@ private:
     int rope_count_ = 0;
     std::array<std::int8_t, 1024> rope_cover_{};   // per BG1 tile number: 0 ?, 1 empty, 2 partial, 3 opaque
     void build_ropeway();
+    // (round 51) room 29: how many tiles the ship's open door (its snout) is
+    // up, 0 closed (see the .cpp); the part the map leaves out, drawn above it.
+    int snout_ = 0;
+    std::array<std::uint16_t, 16> snout_entry_{};   // [row * 4 + col], left half; 0: the map's own
+    void build_snout();
     // (round 27) Thunder Tower pan, room 208: BG2 beyond its picture (see the .cpp).
     static bool tower_ext(const ViewMemory& m);
     bool tower_ = false;

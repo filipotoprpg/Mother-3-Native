@@ -84,7 +84,7 @@ public:
     // gba::g_ws_obj_margin_provider contract.
     const gba::WsMarginObjPixel* row(int y, int* left, int* width) const;
     void reset() {
-        anim_.fill({}); phase_.fill({}); tracks_.fill({}); vis_seen_.fill(false); have_counter_ = false; last_script_ = false; cam_count_ = 0; cut_age_ = 99; move_end_.fill(0); anim_end_.fill(0); move_end_room_ = 0xFFFF;
+        anim_.fill({}); phase_.fill({}); tracks_.fill({}); vis_seen_.fill(false); have_counter_ = false; last_script_ = false; cam_count_ = 0; cut_age_ = 99; reopen_age_ = 99; move_end_.fill(0); anim_end_.fill(0); move_end_room_ = 0xFFFF;
         staged_done_ = 0; staged_room_ = 0xFFFF; last_bind_.fill({});
         guards_.fill({}); pres_.fill({}); guard_room_ = 0xFFFF; guard_room_age_ = 0;
         stand_run_.clear(); stand_room_ = 0xFFFF;
@@ -244,6 +244,7 @@ public:
         std::int8_t oheld = -1;
         int oheld_wait = -1;
         std::uint32_t oheld_at = 0;
+        bool fade_kept = false;        // (round 51) exit not released by the fade's lifting letterbox bar
         bool gone_keep = false;
         bool behind_bar = false;   // last frame: the exit copy drawn only behind a letterbox bar
         int gone_cx = 0, gone_cy = 0;
@@ -381,6 +382,9 @@ public:
         int phase_base = 0;            // the guest's counter then (0 first step, 1 after culling)
         bool was_queued = false;       // entrance: waited for another copy to clear its start (round 19)
         bool hurry = false;            // entrance staged fully hidden: up to 1.5x its pace to meet (round 20)
+        std::uint8_t via = 0;          // 1 leaving by an output edge, 2 waiting beyond the other to walk in (round 51)
+        std::int8_t via_x = 0, via_y = 0, in_x = 0, in_y = 0;   // ... its ways out and in
+        bool on_spot = false;          // entrance behind a text: waits on its spot, the edge is too far (round 51)
         bool listed = false;           // entrance listed in kWallOk: may wait on its spot during the text (round 20)
         bool door = false, door_in = false;   // exit into a door (kDoorExits), in it (round 20)
         bool hide_walk = false;        // entrance of a kHideUntilWalk actor: catches up before it is seen (round 20)
@@ -490,6 +494,8 @@ private:
     std::array<std::array<int, 2>, 8> cam_hist_{};
     int cam_count_ = 0, cam_head_ = 0;
     int cut_age_ = 99;   // guest frames since the last camera cut
+    std::array<std::uint32_t, 25> seam_until_{};   // (round 51) last frame a copy that came in is still drawn whole at the seam
+    int reopen_age_ = 99;   // (round 51) guest frames since the picture came back to the room it had left (a title card)
     // Extended plans (round 17): guest frame each slot's last planned move ends.
     std::array<std::uint32_t, 25> move_end_{};
     // (round 19) per slot: the end (absolute guest frames) of the sequence a
@@ -522,6 +528,7 @@ private:
     int ho_from_room_ = -1;
     bool ho_have_ = false;
     int last_cover_rows_ = 0;   // covered (letterbox) rows last frame
+    int last_cover_top_ = 0;    // of those, the ones from the top down without a gap (round 51)
     // (round 20) door exits: the actor's object on its last live frame, put
     // back (hidden) in a copy of EWRAM while its exit runs (prepare)
     std::array<std::array<std::uint8_t, 0xD0>, 25> door_snap_{};
@@ -543,7 +550,13 @@ private:
         // its length, start / base pace (1/16 px per frame), animation tick
         // accumulator and the ticks to step this frame
         int t = 0, T = 0, v0_16 = 0, vb16 = 0, acc16 = 0, xticks = 1;
-    } stand_in_;
+    };
+    // (round 51) two at a time: room 231's two birds walk in one behind the other
+    std::array<StandIn, 2> stand_ins_{};
+    StandIn* stand_in_of(int id) {
+        for (auto& s : stand_ins_) if (s.on && s.id == id) return &s;
+        return nullptr;
+    }
     // Objects put back from door_snap_ this frame: hidden by the script, never
     // natively seen (round 21, slot 2).
     std::bitset<25> ghost_ids_;

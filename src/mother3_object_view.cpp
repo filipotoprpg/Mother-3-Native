@@ -739,6 +739,28 @@ struct StandInRoute {
     // counter at 0 on the put, as the guest's new walk). Not on a scene joined
     // later (lead below that). MOTHER3_WS_STAND_DEPART=0: off.
     bool depart = false;
+    // hidden (timed, round 51): the actor waits on pt[0] hidden (+0xBC bit 0
+    // clear) and is shown there on its first step.
+    bool hidden = false;
+    // left_edge: drawn only right of this map outline (kHillEdge231).
+    const struct LeftEdge* left_edge = nullptr;
+    // near_x / near_y (round 51): sets off from wherever the actor stands within
+    // this far of pt[0] (the player walked it into the scene), while the scene's
+    // thread runs [start_lo, start_hi). MOTHER3_WS_STAND_NEAR=0: pt[0] only.
+    std::int16_t near_x = 0, near_y = 0;
+};
+// (round 51) A map outline a copy comes out from behind: per world row the first
+// column it shows in. pt[k] = {world y, world x}, linear between points, the end
+// points' x beyond them.
+struct LeftEdge {
+    std::int16_t pt[4][2];
+    int x_at(int y) const {
+        if (y <= pt[0][0]) return pt[0][1];
+        for (int k = 1; k < 4; ++k)
+            if (y <= pt[k][0])
+                return pt[k - 1][1] + (pt[k][1] - pt[k - 1][1]) * (y - pt[k - 1][0]) / std::max(1, pt[k][0] - pt[k - 1][0]);
+        return pt[3][1];
+    }
 };
 constexpr int kStandInStepWait = 8;
 // frames a stand-in's way takes at its own pace (each axis up to v16 a frame)
@@ -773,6 +795,17 @@ int r69_lucas_lead(const ViewMemory& m) {
     const int d = m.u16(kGame + 0x947A);
     return m.u32(kGame + 0x84BC) == 0x0920538C ? d + 66 : d + 1;
 }
+// Room 231, the burning forest: the last pan (0x09285B28) takes the camera from
+// y 221 to 56 in 160 frames, then delay(30) (0x09285B30), then the bird's first
+// step (film t231c.py: 297, 457, 488). On its spot the frame before that step.
+int r231_bird_lead(const ViewMemory& m) {
+    if (m.u32(kGame + 0x84BC) != 0x09285B28) return m.u16(kGame + 0x947A);
+    return (std::max(0, m.s16(kSpriteCamera + 2) - 56) * 32 + 16) / 33 + 30;
+}
+int r231_bird2_lead(const ViewMemory& m) { return r231_bird_lead(m) + 9; }   // delay(8) after the first one's step
+// The hill at the left end of room 231, its right outline on the birds' rows
+// (film borda.py). The user.
+constexpr LeftEdge kHillEdge231{{{165, 67}, {169, 62}, {178, 62}, {195, 67}}};
 constexpr StandInRoute kStandIns[] = {
     {80, 0x55, 8, 4, {{384, 624}, {384, 592}, {416, 560}, {416, 496}}},
     {88, 0x20D, 12, 2, {{312, 360}, {312, 376}, {0, 0}, {0, 0}}, 312, 296},
@@ -785,7 +818,12 @@ constexpr StandInRoute kStandIns[] = {
     // jumped 130 px when the native picture showed him. The stand-in sets off
     // when the native picture stops showing him, at his own field walk (1 px
     // per frame), along the rails to 496 and up, there with the real one.
-    {41, 0x004, 16, 3, {{334, 382}, {496, 382}, {496, 351}, {0, 0}}, 0, 0, 0xFF, 0xFF, true, true},
+    // (round 51) The trigger is a whole column of the map (16x192 px at 336,320):
+    // Lucas stands where the player crossed it. The one spot of the user's slot
+    // was listed; from any other (335,375 335,384 335,398 filmed, trilho.py) he
+    // still jumped 129 px. The put is at 091EF3B0.
+    {41, 0x004, 16, 3, {{334, 382}, {496, 382}, {496, 351}, {0, 0}}, 0, 0, 0xFF, 0xFF, true, true, false, false,
+     0x091EF218, 0x091EF3B8, nullptr, 0, false, false, false, nullptr, 24, 100},
     // (round 25, slot 2; the user,
     // and on a walk-in that stood on his spot through the text) Room 37: the man with the railway map
     // (0x28D, facing right) is shown standing at 744,367 beyond the native left
@@ -807,6 +845,18 @@ constexpr StandInRoute kStandIns[] = {
     // frames; up first read as a stop)
     {69, 0x047, 8, 2, {{1696, 200}, {1655, 191}, {0, 0}, {0, 0}}, 0, 0, 0xFF, 0xFF, true, false, false, false,
      0x0920538C, 0x09205398, r69_lucas_lead, 0, false, true},   // starts f3480, put f3580 (wf w8)
+    // (round 51) Room 231, the burning forest: the bird chimera (0x128) waits
+    // hidden at 120,191 while the native picture pans over that spot, and walks
+    // right from there once the pan is over. Its entrance copy came in at once,
+    // at over twice its pace, and stood on the spot as the native picture went
+    // over it: cut to a tail or a half for 100 frames. It comes out from behind
+    // the hill on the left at its own 1 px a frame and is on the spot on its
+    // step; the native picture never reaches it on that way.
+    {231, 0x128, 16, 2, {{120, 191}, {120, 191}, {0, 0}, {0, 0}}, -1, 191, 0xFF, 0xFF, true, false, true, false,
+     0x09285B28, 0x09285B38, r231_bird_lead, 15, false, false, true, &kHillEdge231},
+    // (the grey one, 0x16E, waits at 104,191 and walks 9 frames after it)
+    {231, 0x16E, 16, 2, {{104, 191}, {104, 191}, {0, 0}, {0, 0}}, -1, 191, 0xFF, 0xFF, true, false, true, false,
+     0x09285B28, 0x09285B38, r231_bird2_lead, 31, false, false, true, &kHillEdge231},
 };
 
 // (round 28, slot 6; the user) Re-staging walks. Room 429, the top
@@ -1032,6 +1082,43 @@ bool parked_actor(const ViewMemory& m, int id, std::uint32_t o) {
     return false;
 }
 
+// The party a cutscene keeps out of its way under the top letterbox bar: shown
+// (+0xBC & 3 == 3) on a spot the native picture never shows, where the widened
+// layout moves the bar off it. Room 201, the first scene of chapter 1: Flint
+// waits at 24,16 in the sky's corner while the forest is shown (round 44's
+// MOTHER3_WS_PAN_HOLD put the picture 16 rows lower there and he came out from
+// under the bar). Never drawn there, the room's fade-in included (the player has
+// no control in these rooms). MOTHER3_WS_PARKED_PARTY=0: off.
+// Not listed: the map's corner (feet at 9,1), where scenes that need no party
+// leave it. One row of someone's soles shows there in the native picture too
+// (rooms 1, 21, 406): the game's own, left as it is.
+struct ParkedParty { std::uint16_t room; std::int16_t x, y; };
+constexpr ParkedParty kParkedParty[] = {
+    {201, 24, 16},
+};
+bool parked_party(const ViewMemory& m, std::uint32_t o) {
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_PARKED_PARTY"); return !(e && *e == '0'); }();
+    if (!on) return false;
+    const unsigned room = m.u16(kCurRoom);
+    for (const auto& s : kParkedParty)
+        if (s.room == room && m.s16(o) >> 4 == s.x && m.s16(o + 2) >> 4 == s.y) return true;
+    return false;
+}
+
+// The covers of the mirrors (sprites 0x227-0x22B, rooms 101, 130, 141, 170, 224,
+// 237, 253): the reflection is made for one character only, so with two or more
+// in the party (gGame+0x8299), or in a scene (gGame+0x8494 bit 0) with flag
+// 0x3E3 set, the guest draws the empty mirror over it (sub_08035A88). Round 51:
+// the margins follow the same test; before, a cover was never drawn there and
+// came up at the native picture's edge. MOTHER3_WS_MIRROR_COVER=0: old.
+bool mirror_cover_hidden(const ViewMemory& m, unsigned sprite) {
+    if (sprite < 0x227 || sprite > 0x22B) return false;
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_MIRROR_COVER"); return !(e && *e == '0'); }();
+    if (!on) return true;
+    if (m.u8(kGame + 0x8494) & 1) return !((m.u8(kSave + 0x240 + 0x3E3 / 8) >> (0x3E3 % 8)) & 1);
+    return m.u8(kGame + 0x8299) <= 1;
+}
+
 // ---- Sprites with their own cull box (sub_08035600, 0x08035600)
 // The guest cull test gives a few sprites a box other than the default one
 // of sub_080357D0 (feet x +- w/2, feet y - h .. feet y; w/h at +0x14/+0x16).
@@ -1230,6 +1317,10 @@ struct Piece {
     // (round 34) columns left of this native-relative x are not drawn (a copy
     // leaving through a room's edge)
     int clip_x0 = -(1 << 20);
+    // (round 51) only right of this map outline (native-relative = world + edge_o*)
+    const LeftEdge* edge = nullptr;
+    int edge_ox = 0, edge_oy = 0;
+    int first_x(int y) const { return edge ? std::max(clip_x0, edge->x_at(y - edge_oy) + edge_ox) : clip_x0; }
 };
 // (round 25, slot 8; the user) Room 37: the train (OBJ priority 3, behind
 // the station, which is on BG2 with the grass and flowers) pulls out east; its
@@ -1530,6 +1621,7 @@ constexpr int kExitFast16 = 6 * 16;      // a running exit copy dashes off the o
 constexpr int kExitAccel16 = 8;          // ... gaining 0.5 px per frame each frame
 constexpr int kGuardMax16 = 6 * 16;      // a continuity guard copy walks at most 6 px per frame
 constexpr int kGuardMaxAge = 1200;       // ... and is dropped after 20 s (the actor is drawn as it is)
+constexpr int kFarBehind = 96;           // px a pop-in's copy may start behind its walking actor (round 51)
 constexpr int kGuardLearn = 16;          // frames a pop-in's copy waits beyond the edge to learn the first step
                                          // (none: it stands, and is shown in place, never walked in)
 constexpr int kGuardRoomSettle = 8;      // guest frames after a room change before the guard starts copies
@@ -1836,6 +1928,18 @@ void script_walk_cues(const ViewMemory& m, std::array<WalkCue, 25>& cues, std::a
 // past anything else (a CALLF, a message 0x32 waiting for the player, a wait
 // for a move 0x01) they are lower bounds, and past a message or a move wait
 // the wait has no upper bound at all (`open`).
+// What the running thread's jumps count from. A scene that starts with its room
+// (auto_room_load) runs before the room's own pointer is set (kRoomScript reads
+// 0 until it ends); the running script's base stands beside its pc, at
+// gGame+0x84B8 (0 while no script runs). With 0 the scans below stopped at the
+// first conditional jump (round 51, room 349: Boney's put behind
+// 'has_party_member(3)', known 34 frames before it instead of 98, and he jumped
+// 37 px). MOTHER3_WS_LOAD_BASE=0: old.
+std::uint32_t jump_base(const ViewMemory& m) {
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_LOAD_BASE"); return !(e && *e == '0'); }();
+    const std::uint32_t room = m.u32(kRoomScript);
+    return room || !on ? room : m.u32(kGame + 0x84B8);
+}
 struct PlanCue {
     bool put = false, put_exact = false, put_open = false;
     int wait_put = 0;              // frames to the last hook before the put
@@ -1855,6 +1959,8 @@ struct PlanCue {
     bool move_clean = false;       // no move wait (0x01) and no CALLF before its first move (round 18)
     bool move_nowait = false;      // no move wait (0x01) before its first move (round 19)
     bool branch = false;           // found past a conditional jump decided from RAM (extended, round 18)
+    bool chase = false;            // (round 51) shown as the text closes and off to where the player stands (chase_plan)
+    int chase_dx = 0, chase_dy = 0;   // from its spot to there (px)
     // (round 36, user slot 1, room 91's landing pod) its first straight-line move
     // 0x56(ref, x, y, frames), handler-measured: to feet (x + 8, y + 8) in
     // `frames` guest frames, the k-th step at start + (dest - start) * k / frames
@@ -1876,9 +1982,10 @@ constexpr int kPlanInsns = 256;
 // instead of open. Used only for actors the game has not shown in the room.
 void script_plans(const ViewMemory& m, std::array<PlanCue, 25>& plans, bool extended = false,
                   std::array<std::uint32_t, 25>* move_end = nullptr, std::uint32_t now = 0,
-                  std::array<std::uint32_t, 25>* anim_end = nullptr) {
+                  std::array<std::uint32_t, 25>* anim_end = nullptr, int fade_left = -1) {
     plans.fill({});
-    if (m.u8(kGame) != 1 || (m.u8(kLogicState) & 7) != 5) return;
+    // (fade_left >= 0: the thread waits for a fade-in that still takes so many frames)
+    if ((m.u8(kGame) != 1 && fade_left < 0) || (m.u8(kLogicState) & 7) != 5) return;
     const std::uint32_t pc = m.u32(kLogicPc);
     if (!in_rom(pc) || (pc & 3) || !m.bytes(pc, 4)) return;
     bool exact = m.u32(pc) == 0x00000004u, open = false;
@@ -1937,6 +2044,7 @@ void script_plans(const ViewMemory& m, std::array<PlanCue, 25>& plans, bool exte
             }
         }
     }
+    if (fade_left >= 0) wait += fade_left;
     const bool pc_open = open;
     int pushes[8];
     int np = 0, seq = 0;
@@ -2021,7 +2129,7 @@ void script_plans(const ViewMemory& m, std::array<PlanCue, 25>& plans, bool exte
             // A short forward conditional jump (room 17 words 481 and 500 skip
             // "push 1; CMD 0x01" / "push 1; CALLF"): taken, if the block it
             // skips holds no actor or message command; the rest a lower bound.
-            const std::uint32_t base = m.u32(kRoomScript);
+            const std::uint32_t base = jump_base(m);
             const std::uint32_t tgt = base + 4u * (w >> 16);
             const int cond = np ? pushes[np - 1] : kUnknown;
             bool ok = in_rom(base) && tgt > p && tgt <= p + 36;
@@ -2307,6 +2415,102 @@ void script_plans(const ViewMemory& m, std::array<PlanCue, 25>& plans, bool exte
     }
 }
 
+// (round 51) Someone calls out to the player, is shown as the text closes and
+// runs to the player at once (rooms 37 and 46: "Wait!", the man who keeps
+// people off the railway): CMD 0x32, [JUMP], [CALLF], 0x5A(ref, 0),
+// 0x5C(player, &x, &y), 0x53(ref, x - 24, y - 16, speed, order). script_plans
+// stops at the JUMP and knows no local a command writes, so he was only learnt
+// on his first step, set off from beyond the edge then, and jumped 40-55 px
+// where the native picture showed him. Only that shape, only while the text is
+// up; anything else ends the scan. (room script addresses; locals: script_plans)
+void chase_plan(const ViewMemory& m, std::array<PlanCue, 25>& plans) {
+    if (m.u8(kGame) != 1 || (m.u8(kLogicState) & 7) != 5) return;
+    const std::uint32_t pc = m.u32(kLogicPc), base = jump_base(m);
+    if (!in_rom(pc) || (pc & 3) || !m.bytes(pc, 4) || !in_rom(base)) return;
+    if ((m.u32(pc) & 0xFF) != 4 || (m.u32(pc) >> 16) != 0x32) return;
+    constexpr int kUnknown = -0x7FFFFFFF, kAddr = 0x40000000;
+    int st[8], np = 0;
+    int wslot[4], wval[4], nw = 0;       // locals written since
+    int shown = -1;
+    auto push = [&](int v) {
+        if (np == 8) { std::memmove(st, st + 1, sizeof(int) * 7); --np; }
+        st[np++] = v;
+    };
+    auto slot_of = [&](std::uint32_t w) {
+        const unsigned reg = (w >> 8) & 0xFF;
+        const std::uint32_t ra = kGame + 0x9464 + 2u * (reg & 3u);
+        const unsigned s = reg < 4 && m.bytes(ra, 2) ? unsigned(m.u16(ra)) + (w >> 16) : 1000u;
+        return s < 1000 ? int(s) : -1;
+    };
+    std::uint32_t p = pc + 4;
+    for (int k = 0; k < 64; ++k, p += 4) {
+        if (!m.bytes(p, 4)) return;
+        const std::uint32_t w = m.u32(p);
+        const unsigned type = w & 0xFF;
+        if (type == 1) {
+            int v = int(w >> 8);
+            if (v & 0x800000) v -= 1 << 24;
+            push(v);
+        } else if (type == 0) {
+            const int s = slot_of(w);
+            int v = kUnknown;
+            if (s >= 0 && m.bytes(kGame + 0x84C4 + 4u * unsigned(s), 4)) v = int(m.u32(kGame + 0x84C4 + 4u * unsigned(s)));
+            for (int j = 0; j < nw; ++j)
+                if (wslot[j] == s) v = wval[j];
+            push(v);
+        } else if (type == 2) {
+            const int s = slot_of(w);
+            push(s >= 0 ? kAddr + s : kUnknown);
+        } else if (type == 0xE) {
+            const unsigned op = (w >> 8) & 0xFFFF;
+            if ((op != 1 && op != 2) || np < 2) return;
+            const int a = st[np - 2], b = st[np - 1];
+            np -= 2;
+            push(a == kUnknown || b == kUnknown ? kUnknown : op == 1 ? a + b : a - b);
+        } else if (type == 5) {
+            if (shown >= 0) return;
+            np = 0;
+        } else if (type == 0xC) {
+            const std::uint32_t tgt = base + 4u * (w >> 16);
+            if (tgt <= p || tgt > pc + 4u * unsigned(kPlanInsns) || shown >= 0) return;
+            p = tgt - 4;
+        } else if (type == 4) {
+            const unsigned cmd = w >> 16;
+            if (cmd == 0x5A && np >= 2 && shown < 0) {
+                if (st[np - 1] != 0 || st[np - 2] < 0 || st[np - 2] >= 25) return;
+                shown = st[np - 2];
+            } else if (cmd == 0x5C && np >= 3 && shown >= 0) {
+                const int who = st[np - 3], ax = st[np - 2] - kAddr, ay = st[np - 1] - kAddr;
+                if (who < 0 || who >= 25 || who == shown || ax < 0 || ay < 0 || nw + 2 > 4) return;
+                const std::uint32_t o = kObjects + kObjectStride * std::uint32_t(who);
+                wslot[nw] = ax; wval[nw++] = (m.s16(o) >> 4) - 8;
+                wslot[nw] = ay; wval[nw++] = (m.s16(o + 2) >> 4) - 8;
+            } else if (cmd == 0x53 && np >= 5 && shown >= 0 && nw == 2) {
+                const int* a = st + np - 5;
+                auto& q = plans[std::size_t(shown)];
+                if (a[0] != shown || a[1] == kUnknown || a[2] == kUnknown || a[3] < 0 || a[3] > 5 || q.put || q.move) return;
+                const std::uint32_t o = kObjects + kObjectStride * std::uint32_t(shown);
+                WalkCue c;
+                c.tx = a[1] + 8; c.ty = a[2] + 8; c.order = a[4];
+                int dx = 0, dy = 0, len = 0;
+                if (!cue_leg(c, m.s16(o) >> 4, m.s16(o + 2) >> 4, &dx, &dy, &len)) return;
+                q.show = true; q.wait_show = 0;
+                q.move = true; q.move_open = true; q.move_open_now = true; q.move_opens = 1;
+                q.ux = dx; q.uy = dy; q.v16 = int(m.u8(kWalkSpeeds + unsigned(a[3]))); q.len = len;
+                q.seq = 1;
+                q.chase = true;
+                q.chase_dx = c.tx - (m.s16(o) >> 4); q.chase_dy = c.ty - (m.s16(o + 2) >> 4);
+                return;
+            } else {
+                return;
+            }
+            np = 0;
+        } else {
+            return;
+        }
+    }
+}
+
 // First leg of a cue's walk from feet (x, y) px: unit step and length (px).
 bool cue_leg(const WalkCue& c, int x, int y, int* dx, int* dy, int* len) {
     const int ex = c.tx - x, ey = c.ty - y;
@@ -2465,13 +2669,28 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
     std::array<PutCue, 25> puts{};
     if (script_mode) script_walk_cues(m, cues, &puts);
     std::array<PlanCue, 25> plans{};
-    const bool plans_fresh = script_mode && (m.u8(kLogicState) & 7) == 5;
-    if (plans_fresh) script_plans(m, plans);
+    // (round 51) The picture comes back from a title card to the room it had left
+    // and fades in (chapter 3's opening, room 29: 50 frames, engine mode 6): the
+    // script thread waits for the fade, its next commands are known. Read only
+    // once the fade was over, Fassad's walk in had 114 frames for its 82 px and
+    // he jumped the last 18 onto himself. gGame+0x5960 is the fade's length,
+    // +0x5962 its step. MOTHER3_WS_FADE_PLAN=0: old.
+    static const bool fade_plan_on = env_on("MOTHER3_WS_FADE_PLAN");
+    const int fade_left = fade_plan_on && m.u8(kGame) == 6 && (m.u8(kLogicState) & 7) == 5 && m.u16(kCurRoom) == guard_room_ &&
+                                  reopen_age_ >= 2 && reopen_age_ <= 60 && m.u16(kGame + 0x5960) <= 120
+                              ? std::max(0, int(m.u16(kGame + 0x5960)) - int(m.u16(kGame + 0x5962)))
+                              : -1;
+    const bool fade_plan = fade_left >= 0;
+    const bool plans_fresh = (script_mode || fade_plan) && (m.u8(kLogicState) & 7) == 5;
+    if (plans_fresh) script_plans(m, plans, false, nullptr, 0, nullptr, fade_left);
     // The extended plans (round 17), for actors the game has not shown in the
     // room; the move-end cache is the room's.
     std::array<PlanCue, 25> plans_x{};
     if (m.u16(kCurRoom) != move_end_room_) { move_end_.fill(0); anim_end_.fill(0); move_end_room_ = m.u16(kCurRoom); }
-    if (plans_fresh && env_on("MOTHER3_WS_TRAVEL")) script_plans(m, plans_x, true, &move_end_, frame_counter, &anim_end_);
+    if (plans_fresh && env_on("MOTHER3_WS_TRAVEL")) script_plans(m, plans_x, true, &move_end_, frame_counter, &anim_end_, fade_left);
+    // (round 51) MOTHER3_WS_CHASE_PLAN=0: off
+    static const bool chase_plan_on = env_on("MOTHER3_WS_CHASE_PLAN");
+    if (plans_fresh && chase_plan_on) { chase_plan(m, plans); chase_plan(m, plans_x); }
     // MOTHER3_WS_STAGED=0: hidden actors a room line reveals in place stay hidden (as before).
     static const bool staged_on = env_on("MOTHER3_WS_STAGED");
     // MOTHER3_WS_GUARD=0: no continuity guard (round 16): actors may pop in,
@@ -2747,7 +2966,20 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                          vanish_walk_out(m.u16(kCurRoom), spr_now, pv.fx16 >> 4, pv.fy16 >> 4, false);
                                      return w && w->seen_ok;
                                  }()));
-        const bool virt = put_virt || appear_virt || vanish_virt || staged_virt || guard_virt || scene;
+        // (round 51) a hidden actor a timed stand-in walks in for (StandInRoute::hidden)
+        bool timed_virt = false;
+        if (hidden_actor && script_mode && !put_virt && !scene) {
+            const std::uint32_t lpc = m.u32(kLogicPc);
+            for (int q = 0; q < int(std::size(kStandIns)) && !timed_virt; ++q) {
+                const auto& rt = kStandIns[q];
+                if (!rt.hidden || rt.room != m.u16(kCurRoom) || rt.sprite != spr_now) continue;
+                const StandIn* sn = stand_in_of(id);
+                timed_virt = (sn && sn->route == q) ||
+                             ((m.u8(kLogicState) & 7) == 5 && lpc >= rt.start_lo && lpc < rt.start_hi &&
+                              m.s16(o) >> 4 == rt.pt[0][0] && m.s16(o + 2) >> 4 == rt.pt[0][1]);
+            }
+        }
+        const bool virt = put_virt || appear_virt || vanish_virt || staged_virt || guard_virt || timed_virt || scene;
         if (((bc & 3) != 3 && !virt) || (!stand_virt && ((c7 & 8) || (cb & 0x80) || (cc & 4)))) continue;
         const bool blink = id < 5 ? ((m.u8(obj0 + 0xCA) & 1) || (ca & 1)) : (ca & 1);
         if (blink && blink_phase && !virt) continue;
@@ -2758,7 +2990,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         a.appear = appear_virt;
         a.vanish = vanish_virt;
         a.in_place = staged_virt || scene;
-        a.parked = staged_on && script_mode && (bc & 3) == 3 && id >= 5 && parked_actor(m, id, o);
+        // (the party's: from the room's fade-in on, before its script runs)
+        a.parked = (bc & 3) == 3 && (id >= 5 ? staged_on && script_mode && parked_actor(m, id, o) : parked_party(m, o));
         // Staging applies to margin copies only (a culled actor): the parked
         // spot is never on the native screen. Shadow and depth follow.
         const Staging* stg = a.culled && !virt ? staging_for(m, o) : nullptr;
@@ -3151,7 +3384,22 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
 
     // ---- culled actors from ROM (current position, direction, animation)
     static const bool debug = std::getenv("MOTHER3_WS_DEBUG") != nullptr;
+    // Audit: a shown actor left out of the margins although it stands in the
+    // output (round 51: the flying shoes of room 641 were), once per actor,
+    // sprite and room.
+    static const int skip_audit = [] { const char* e = std::getenv("MOTHER3_WS_ACTOR_AUDIT"); return e ? std::atoi(e) : 0; }();
     auto skip = [&](int id, const char* why) {
+        if (skip_audit >= 2 && phase_known) {
+            static std::array<std::uint32_t, 25> last{};
+            const std::uint32_t o = kObjects + kObjectStride * std::uint32_t(id);
+            const int x = (m.s16(o) >> 4) - cam_x, y = (m.s16(o + 2) >> 4) - cam_y;
+            const std::uint32_t tag = (std::uint32_t(m.u16(kCurRoom)) << 16) | m.u16(o + 0x88);
+            if ((m.u8(o + 0xBC) & 3) == 3 && x > -72 && x < 312 && y > -20 && y < 200 && last[std::size_t(id)] != tag) {
+                last[std::size_t(id)] = tag;
+                std::fprintf(stderr, "[mother3:audit2] not drawn obj%d spr %03x (%s) at %d,%d room=%u frame=%u\n", id,
+                             unsigned(m.u16(o + 0x88)), why, x, y, unsigned(m.u16(kCurRoom)), unsigned(frame_counter));
+            }
+        }
         if (debug) std::fprintf(stderr, "[mother3:obj] culled obj%d skipped: %s\n", id, why);
     };
     if (debug) std::fprintf(stderr, "[mother3:obj] phase %d,%d votes %d/%d\n", delta_x, delta_y, best_votes, stats_.delta_samples);
@@ -3168,7 +3416,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                          bool loop = false) -> const char* {
         const unsigned sprite = m.u16(a.o + 0x88);
         const unsigned c8 = m.u8(a.o + 0xC8), cb = m.u8(a.o + 0xCB), cd = m.u8(a.o + 0xCD);
-        const bool special_sprite = sprite >= 0x227 && sprite <= 0x22B;   // sub_08035A88 visibility flags
+        const bool special_sprite = mirror_cover_hidden(m, sprite);   // sub_08035A88 visibility flags
         if ((c8 & 0x10) || (cb & 8) || (cd & 2) || m.u32(a.o + 0x3C) || special_sprite) return "special";
         const unsigned bank = anim_bank(m, a.o, anim);
         AnimSeq s;
@@ -3233,6 +3481,30 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             out.push_back(p);
         }
     };
+    // (round 51, room 641: the winged shoes flying around Lord Passion) An item
+    // flying about the field: +0xC8 bit 4, sprite 0x2D0 + item. sub_08030D34
+    // gives it an emitter of its own (sub_08032AA8 / sub_080324D0): the item's
+    // icon, 24x24, in one 32x32 entry at the feet - (12, 20), no animation; its
+    // nine tiles come from the icon sheet (entry 1000 of the first bank, 288
+    // bytes an item). It was left out while culled: gone at the native
+    // picture's edge, back in mid-air. MOTHER3_WS_ITEM_ICON=0: left out.
+    auto push_icon = [&](int i, int sx, int sy, std::vector<Piece>& out) {
+        static const bool on = env_on("MOTHER3_WS_ITEM_ICON");
+        const auto& a = actors[i];
+        const unsigned sprite = m.u16(a.o + 0x88);
+        if (!on || !(m.u8(a.o + 0xC8) & 0x10) || sprite < 0x2D0 || sprite >= 0x3D0) return false;
+        const std::uint32_t icons = blob_entry(m, kSheetBanks[0], 1000), icon = icons + (sprite - 0x2D0) * 288u;
+        if (!icons || !in_rom(icon) || !m.bytes(icon, 288)) return false;
+        for (int k = 0; k < 9; ++k) {
+            Piece p;
+            p.x = sx - 12 + 8 * (k % 3); p.y = sy - 20 + 8 * (k / 3);
+            p.priority = int(a.prio.b9 & 3); p.palette = int(a.palette); p.order = rank[i];
+            p.kind = 1; p.owner = a.id;
+            p.from_rom = true; p.rom = icon + 32u * unsigned(k);
+            out.push_back(p);
+        }
+        return true;
+    };
     // (round 25) Depth of a copy drawn where its actor is not (a stand-in, a
     // guard copy): ranked by the copy's own feet, as the guest would rank the
     // actor standing there. Ranked by the actor's real place, slot 3's Lucas
@@ -3252,6 +3524,20 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             if (boxes[j].key > key) ++r;
         return std::min(r, 120);
     };
+    // (round 51) The sort key each actor is drawn with this frame: its own, or
+    // that of the copy drawn in its place (its feet).
+    std::array<int, 25> drawn_key{};
+    std::array<int, 25> drawn_x{};   // world px
+    std::bitset<25> drawn_copy;
+    for (int i = 0; i < actor_count; ++i) {
+        drawn_key[std::size_t(i)] = actors[i].key;
+        drawn_x[std::size_t(i)] = m.s16(actors[i].o) >> 4;
+    }
+    auto copy_drawn = [&](int i, int copy_x16, int copy_y16) {
+        drawn_x[std::size_t(i)] = copy_x16 >> 4;
+        drawn_key[std::size_t(i)] = actors[i].key + ((copy_y16 - int(m.s16(actors[i].o + 2))) >> 4);
+        drawn_copy.set(std::size_t(i));
+    };
     std::vector<Piece> late;
     std::bitset<25> late_skip;   // bodies left out this frame as late-native (their shadows too)
     std::vector<Piece> late_native;   // hand-over frame pieces (see below), appended just before rasterising
@@ -3270,11 +3556,11 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 st.counter = gg.counter;
             // (round 25, slot 2) its first step under a timed stand-in that walks
             // on its spot: the walk goes on from the stand-in's place in the cycle
-            const auto& sn = stand_in_;
-            if (a.culled && st.valid && st.anim != anim && (anim & 8) && sn.on && sn.id == a.id &&
-                sn.room == int(m.u16(kCurRoom)) && kStandIns[sn.route].lead && sn.leg >= kStandIns[sn.route].points &&
-                (sn.anim == anim || kStandIns[sn.route].walk_anim == anim))
-                st.counter = static_cast<std::uint16_t>(sn.counter);
+            const StandIn* sn = stand_in_of(a.id);
+            if (a.culled && st.valid && st.anim != anim && (anim & 8) && sn &&
+                sn->room == int(m.u16(kCurRoom)) && kStandIns[sn->route].lead && sn->leg >= kStandIns[sn->route].points &&
+                (sn->anim == anim || kStandIns[sn->route].walk_anim == anim))
+                st.counter = static_cast<std::uint16_t>(sn->counter);
         }
         st.valid = true; st.sprite = static_cast<std::uint16_t>(sprite); st.anim = static_cast<std::uint8_t>(anim);
         st.guest_counter = guest_counter;
@@ -3318,7 +3604,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 // there (shape, size, place within 4 px); the flags that mark
                 // other emitters (+0xC8/CB/CD, +0x3C) are not read: the boat
                 // has +0xCD bit 1 set and draws its record as is.
-                if (fill_on && phase_known && !(sprite >= 0x227 && sprite <= 0x22B) && in_rom(frame) &&
+                if (fill_on && phase_known && !mirror_cover_hidden(m, sprite) && in_rom(frame) &&
                     m.bytes(frame, 2) && in_rom(sheet)) {
                     late.clear();
                     RomFrame lf; lf.frame = frame; lf.sheet = sheet;
@@ -3356,7 +3642,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             // MOTHER3_WS_CD2_RECORD=0: skipped as before.
             static const bool cd2_on = env_on("MOTHER3_WS_CD2_RECORD");
             const bool cd2 = (cd & 2) != 0 && cd2_on;
-            if ((c8 & 0x10) || (cb & 8) || ((cd & 2) && !cd2) || m.u32(a.o + 0x3C) || (sprite >= 0x227 && sprite <= 0x22B))
+            if (push_icon(i, a.sx + delta_x, a.sy + delta_y, pieces)) continue;
+            if ((c8 & 0x10) || (cb & 8) || ((cd & 2) && !cd2) || m.u32(a.o + 0x3C) || mirror_cover_hidden(m, sprite))
                 continue;
             const std::uint32_t frame = m.u32(a.o + 0x1C), sheet = m.u32(a.o + 0x20);
             const unsigned bank = (m.u8(a.o + 0xCA) >> 5) & 3;
@@ -3432,7 +3719,19 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         if (a.prio_replaced && debug)
             std::fprintf(stderr, "[mother3:obj] culled obj%d priority %u/%u/%u (stored %u/%u/%u)\n", a.id, a.prio.b8,
                          a.prio.b9, a.prio.ba, m.u8(a.o + 0xB8), m.u8(a.o + 0xB9), m.u8(a.o + 0xBA));
-        if (special_cull_may_hide(m, a.o, cam_x, cam_y, (room_flags & 0x30) != 0)) { skip(a.id, "special-cull"); continue; }
+        // (round 51, room 99: the needle, sprite 0x1E0, gone for one frame as
+        // the camera climbs) Hidden by its own cull box while the default box
+        // is on the native camera: with its feet still behind the top letterbox
+        // bar nothing of it is due in the native picture, and the copy may
+        // cover the rows behind the bar. MOTHER3_WS_CULL_UNDER_BAR=0: left out.
+        const std::size_t body_first = pieces.size();
+        bool under_bar = false;
+        if (special_cull_may_hide(m, a.o, cam_x, cam_y, (room_flags & 0x30) != 0)) {
+            static const bool under_on = env_on("MOTHER3_WS_CULL_UNDER_BAR");
+            under_bar = under_on && phase_known && last_cover_top_ > 0 && a.sy + delta_y <= last_cover_top_;
+            if (!under_bar) { skip(a.id, "special-cull"); continue; }
+        }
+        if (phase_known && push_icon(i, a.sx + delta_x, a.sy + delta_y, pieces)) continue;
         RomFrame f;
         unsigned next = st.counter;
         // (round 28, user slot 1, room 453) a culled walker that is moving
@@ -3576,6 +3875,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         if (!why && !phase_known) why = "phase";
         if (why) { skip(a.id, why); continue; }
         push_rom(i, f, a.sx + delta_x, a.sy + delta_y, a.prio, pieces);
+        if (under_bar)
+            for (std::size_t k = body_first; k < pieces.size(); ++k) pieces[k].presented = true;
     }
     // Looks of this frame's actors (Look in the header): the guard pass below
     // reads the frame before's (looks_) and then keeps these.
@@ -3585,7 +3886,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         if (a.virt || a.staged || a.parked) continue;
         const unsigned sprite = m.u16(a.o + 0x88);
         const unsigned c8 = m.u8(a.o + 0xC8), cb = m.u8(a.o + 0xCB), cd = m.u8(a.o + 0xCD);
-        if ((c8 & 0x10) || (cb & 8) || (cd & 2) || m.u32(a.o + 0x3C) || (sprite >= 0x227 && sprite <= 0x22B)) continue;
+        if ((c8 & 0x10) || (cb & 8) || (cd & 2) || m.u32(a.o + 0x3C) || mirror_cover_hidden(m, sprite)) continue;
         Look L;
         L.sprite = static_cast<std::uint16_t>(sprite);
         L.anim = static_cast<std::uint8_t>(a.anim);
@@ -3824,6 +4125,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
     // (round 20) the letterbox box lifted (fewer covered rows than last frame)
     const bool cover_lifted = int(cover.rows.count()) < last_cover_rows_;
     last_cover_rows_ = int(cover.rows.count());
+    last_cover_top_ = 0;
+    while (last_cover_top_ < 160 && cover.rows[std::size_t(last_cover_top_)]) ++last_cover_top_;
     const bool script = m.u8(kGame) == 1;
     const unsigned room = m.u16(kCurRoom);
     // (round 22, slot 1) The Drago Plateau at night, end of chapter 3 (room
@@ -3856,6 +4159,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
     // same spot (checked per actor).
     const bool repeat = have_counter_ && frame_counter == last_counter_;
     const bool contiguous = have_counter_ && (repeat || frame_counter - last_counter_ - 1u <= 1u);
+    if (!repeat)
+        reopen_age_ = have_counter_ && frame_counter - last_counter_ > 20u && room == guard_room_ ? 0 : std::min(reopen_age_ + 1, 99);
     if (debug && contiguous && frame_counter != last_counter_ + 1)
         std::fprintf(stderr, "[mother3:obj] continuity counter %u -> %u (%s, history kept)\n", unsigned(last_counter_),
                      unsigned(frame_counter), repeat ? "lag frame" : "frame not seen");
@@ -4447,6 +4752,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             // as the screen fades out).
             const bool good = gone_for_good(room, m.u16(a.o + 0x88));
             const bool for_good = t.hidden && good;
+            static const bool fade_keep = env_on("MOTHER3_WS_FADE_KEEP");
             if (keep_gone_on && now_seen && (t.hidden || t.behind_bar) && !moved && !jump &&
                 (for_good || (t.gone_keep ? (cam_x == t.gone_cx && cam_y == t.gone_cy) : (!t.seen && cover_lifted)))) {
                 if (!t.gone_keep) {
@@ -4454,6 +4760,23 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     t.hidden = true;   // the copy is not drawn any more either
                     std::fprintf(stderr, "[mother3:obj] continuity obj%d gone, kept out of view as the letterbox lifts frame=%u\n",
                                  a.id, unsigned(frame_counter));
+                }
+            } else if (fade_keep && now_seen && !moved && !jump && m.u8(kGame) == 7) {
+                // (round 51; the user) Room 2, before
+                // "Chapter 1": Thomas runs down out of the square as it fades
+                // out. The game freezes every actor for the fade (gGame.mode
+                // 7); the letterbox bar lifting at its end uncovers the spot
+                // where he froze and his exit was released there, so he came
+                // back for the last frames before black. The copy walks on
+                // instead, and once out stays out until the fade is over
+                // (decided again then). MOTHER3_WS_FADE_KEEP=0: old.
+                if (!t.fade_kept)
+                    std::fprintf(stderr, "[mother3:obj] continuity obj%d exit kept through the fade%s frame=%u\n", a.id,
+                                 t.hidden ? " (already out)" : "", unsigned(frame_counter));
+                t.fade_kept = true;
+                if (t.hidden) {
+                    present_override();
+                    continue;
                 }
             } else if (now_seen && good && !t.hidden && !moved && !jump) {
                 // (kGoneForGood) its copy still walks out: not released, it
@@ -5229,14 +5552,16 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         } else if (stop && (script || fades_out) && !thrown && !airborne && t.run * std::max(std::abs(t.vx), std::abs(t.vy)) >= run_min16 &&
             t.run_seen && !stop_seen && real_out && outward()) {
             t.mode = Track::kExit;
+            t.fade_kept = false;
             t.ovx = t.vx; t.ovy = t.vy; t.age = 0; t.dash = 0;
             // Continue from where the copy was last drawn: the hardware
             // position of a visible actor (its OAM may trail RAM by a step).
             const int lx = a.culled || !a.lead ? 0 : a.lead_x - delta_x, ly = a.culled || !a.lead ? 0 : a.lead_y - delta_y;
             t.qx16 = x16 + lx * 16 + t.ovx; t.qy16 = y16 + ly * 16 + t.ovy;
             t.q_anim = t.run_anim; t.q_counter = run_counter_now(t.run_anim, t.run_counter);
-            std::fprintf(stderr, "[mother3:obj] continuity obj%d exit at %d,%d step %d,%d anim %u run %d frame=%u\n",
-                         a.id, x16 >> 4, y16 >> 4, t.ovx, t.ovy, unsigned(t.q_anim), t.run, unsigned(frame_counter));
+            std::fprintf(stderr, "[mother3:obj] continuity obj%d exit at %d,%d step %d,%d anim %u run %d%s frame=%u\n",
+                         a.id, x16 >> 4, y16 >> 4, t.ovx, t.ovy, unsigned(t.q_anim), t.run,
+                         fades_out && !script ? " as the scene fades out" : "", unsigned(frame_counter));
             t.mex = false;
         } else if (t.mex && t.mode == Track::kNone && !moved && t.pause >= 4 && script && !now_seen && real_out &&
                    unsigned(frame_counter) - t.mex_frame <= 90 &&
@@ -5623,6 +5948,9 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         // hopping in room 31, a gull in room 852) move fast on their own.
         const unsigned gmode = m.u8(kGame);
         const bool settled = guard_room_age_ >= kGuardRoomSettle && gmode != 6 && gmode != 7 && (script || was_script);
+        // (round 51) entrances only: whoever the fade shows standing is there
+        // (Salsa in room 51 was held out of view as a pop-in)
+        const bool fade_settled = fade_plan && guard_room_age_ >= kGuardRoomSettle;
         auto in_vis = [&](int x0, int y0, int x1, int y1) {
             return x1 > left_ && x0 < left_ + width_ && y1 > vis_y0 && y0 < vis_y1;
         };
@@ -5672,6 +6000,26 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             n.blink = id < 5 ? ((m.u8(obj0 + 0xCA) & 1) || (m.u8(o + 0xCA) & 1)) : (m.u8(o + 0xCA) & 1);
             n.raw_shown = (m.u8(o + 0xBC) & 3) == 3;
             n.rx16 = m.s16(o); n.ry16 = m.s16(o + 2);
+        }
+        // Audit: a party member that stands in the output through a cutscene and
+        // that the native picture never shows (kParkedParty's kind of defect).
+        {
+            static const int level = [] { const char* e = std::getenv("MOTHER3_WS_ACTOR_AUDIT"); return e ? std::atoi(e) : 0; }();
+            struct Still { int x16 = 0, y16 = 0, frames = 0, room = -1; };
+            static std::array<Still, 5> still{};
+            for (int id = 0; level >= 2 && id < 5; ++id) {
+                const auto& n = now[std::size_t(id)];
+                auto& s = still[std::size_t(id)];
+                const bool same = s.room == int(room) && s.x16 == n.fx16 && s.y16 == n.fy16;
+                // (a map corner: where scripts put the party out of the way; told
+                // from the fade-in on, in any scene)
+                const bool corner = n.fx16 <= 24 * 16 && n.fy16 <= 24 * 16;
+                if (!(script_mode || (corner && m.u8(kGame))) || !n.vis || n.seen || !same) s = Still{n.fx16, n.fy16, 0, int(room)};
+                else if (++s.frames == (corner ? 4 : 40))
+                    std::fprintf(stderr, "[mother3:audit2] parked party obj%d spr %03x at %d,%d natively unseen room=%u frame=%u\n", id,
+                                 unsigned(m.u16(kObjects + kObjectStride * std::uint32_t(id) + 0x88)), s.x16 >> 4, s.y16 >> 4,
+                                 unsigned(room), unsigned(frame_counter));
+            }
         }
         // Screen box of feet (world 1/16 px) + a relative box.
         auto sbox = [&](int fx16, int fy16, int bx0, int by0, int bx1, int by1, int* r) {
@@ -5797,14 +6145,13 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             }
             // (round 22) an owned stand-in (kStandIns) presents the actor: no
             // guard event on it, and the reference is where the stand-in is.
-            if (stand_in_.on && stand_in_.id == id && stand_in_.room == int(room) &&
-                kStandIns[stand_in_.route].owned) {
+            if (const StandIn* sn = stand_in_of(id); sn && sn->room == int(room) && kStandIns[sn->route].owned) {
                 if (!repeat) {
                     g = Guard{};
                     Pres q;
                     q.valid = true; q.room = static_cast<std::uint16_t>(room); q.vis = true; q.placed = true; q.copy = true;
                     q.sprite = static_cast<std::uint16_t>(n.listed ? n.sprite : p.sprite);
-                    q.fx16 = stand_in_.qx16; q.fy16 = stand_in_.qy16;
+                    q.fx16 = sn->qx16; q.fy16 = sn->qy16;
                     const bool nb = n.listed && n.known;
                     q.bx0 = nb ? n.bx0 : p.bx0; q.by0 = nb ? n.by0 : p.by0; q.bx1 = nb ? n.bx1 : p.bx1; q.by1 = nb ? n.by1 : p.by1;
                     q.raw_shown = n.raw_shown; q.rx16 = n.rx16; q.ry16 = n.ry16;
@@ -6133,7 +6480,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             const auto& tr_ = tracks_[std::size_t(id)];
             const bool track_free = tr_.mode == Track::kNone ||
                                     (hide_gone && hide_walk && tr_.mode == Track::kExit && tr_.hidden);
-            if (travel_on && plans_fresh && g.kind == Guard::kNone && settled && !on_purpose && (pl.put || (pl.show && pl.move)) &&
+            if (travel_on && plans_fresh && g.kind == Guard::kNone && (settled || fade_settled) && !on_purpose && (pl.put || (pl.show && pl.move)) &&
                 track_free) {
                 // The body box (feet-relative): the actor's own when known, else 16 x 24.
                 int bx0 = -8, by0 = -24, bx1 = 8, by1 = 0;
@@ -6265,7 +6612,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 // waits on its spot) may also be a never-shown actor: room 31's
                 // Pigmask, shown after Fassad's line, popped in mid-margin.
                 const unsigned rspr0 = m.u16(kObjects + kObjectStride * std::uint32_t(id) + 0x88);
-                const bool open_listed = pl.move_opens == 1 && wall_ok(room, rspr0, dx16 >> 4, dy16 >> 4);
+                const bool open_listed = pl.move_opens == 1 && (pl.chase || wall_ok(room, rspr0, dx16 >> 4, dy16 >> 4));
                 const bool known_look = lives_[std::size_t(id)].ever ||
                                         ((pl.move_opens == 0 || open_listed) && colours_known() && own_walker());
                 const int stand_max = lives_[std::size_t(id)].ever ? 8 : 24;
@@ -6375,26 +6722,101 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                 g = Guard{};
                             }
                         }
+                        // (round 51) The straight way there crosses the picture the
+                        // GBA shows, where no copy is drawn: it stopped at its edge
+                        // until the hand-over and jumped (room 210, line 17: the man
+                        // in front of the shop, put at the top of the square 224
+                        // frames later: 139 px). With time for it at his own pace he
+                        // walks out over the nearest output edge and in again from
+                        // the edge behind his put spot. MOTHER3_WS_WAY_ROUND=0: old.
+                        static const bool way_round = env_on("MOTHER3_WS_WAY_ROUND");
+                        if (way_round && g.kind == Guard::kTravel && g.prio < 0 && !g.open && v > 0) {
+                            auto blocked = [&](int x16, int y16, int lim) {
+                                int q4[4];
+                                sbox(x16, y16, bx0, by0, bx1, by1, q4);
+                                return box_seen(q4[0], q4[1], q4[2], q4[3], prio) && native_overlap(q4[0], q4[1], q4[2], q4[3]) > lim;
+                            };
+                            int qa[4], qb[4];
+                            sbox(n.fx16, n.fy16, bx0, by0, bx1, by1, qa);
+                            sbox(dx16, dy16, bx0, by0, bx1, by1, qb);
+                            const int lim = std::max(native_overlap(qa[0], qa[1], qa[2], qa[3]), native_overlap(qb[0], qb[1], qb[2], qb[3]));
+                            int wx = n.fx16, wy = n.fy16;
+                            bool cross = false;
+                            for (int s = 0; s < 1024 && !cross && (wx != dx16 || wy != dy16); ++s) {
+                                wx += std::clamp(dx16 - wx, -16, 16);
+                                wy += std::clamp(dy16 - wy, -16, 16);
+                                cross = blocked(wx, wy, lim);
+                            }
+                            if (cross) {
+                                // steps of 1 px from (x16, y16) until out of the output, -1: no way
+                                auto way = [&](int x16, int y16, int ux, int uy, bool out) {
+                                    for (int s = 1; s < 256; ++s) {
+                                        int q4[4];
+                                        sbox(x16 + ux * s * 16, y16 + uy * s * 16, bx0, by0, bx1, by1, q4);
+                                        if (out_of_output(q4)) return s;
+                                        if (blocked(x16 + ux * s * 16, y16 + uy * s * 16, lim)) return -1;
+                                        if (out && actor && map_blocked_inside(m, actor->o, (x16 >> 4) + ux * s, (y16 >> 4) + uy * s) == 1) return -1;
+                                    }
+                                    return -1;
+                                };
+                                static constexpr int kD[4][2] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
+                                int k1 = 1 << 20, k2 = 1 << 20;
+                                for (const auto& d : kD) {
+                                    const int a1 = way(n.fx16, n.fy16, d[0], d[1], true);
+                                    if (a1 > 0 && a1 < k1) { k1 = a1; g.via_x = static_cast<std::int8_t>(d[0]); g.via_y = static_cast<std::int8_t>(d[1]); }
+                                    const int a2 = way(dx16, dy16, d[0], d[1], false);
+                                    if (a2 > 0 && a2 < k2) { k2 = a2; g.in_x = static_cast<std::int8_t>(d[0]); g.in_y = static_cast<std::int8_t>(d[1]); }
+                                }
+                                const bool ok = k1 < 1 << 20 && k2 < 1 << 20 && (k1 + k2 + 4) * 16 / v + 8 <= g.r;
+                                if (ok) {
+                                    g.via = 1;
+                                    g.departed = true;
+                                }
+                                std::fprintf(stderr, "[mother3:obj] guard obj%d travel crosses the native picture: way round %s (out %d,%d %d px, "
+                                             "in %d px, %d frames) frame=%u\n", id, ok ? "taken" : "refused", int(g.via_x), int(g.via_y),
+                                             k1 < 1 << 20 ? k1 : -1, k2 < 1 << 20 ? k2 : -1, g.r, unsigned(frame_counter));
+                            }
+                        }
                     } else {
                         g.hidden = true;
                         g.put_done = !pl.put;   // an appearance: already on its spot (hidden)
-                        g.ux = pl.ux; g.uy = pl.uy;
+                        int way_x = pl.ux, way_y = pl.uy;   // it walks in along this
+                        if (pl.chase) {
+                            // (round 51) he comes over the nearest output edge that
+                            // is not on the player's side of him (his first leg may
+                            // be 3 px: the player still turns while the text is up)
+                            int best = 1 << 20;
+                            for (const auto& d : {std::array<int, 2>{0, 1}, {1, 0}, {-1, 0}, {0, -1}}) {
+                                if (d[0] * pl.chase_dx + d[1] * pl.chase_dy < -16) continue;
+                                int kk = 0;
+                                for (; kk < 512; ++kk) {
+                                    int r2[4];
+                                    sbox(dx16 - d[0] * kk * 16, dy16 - d[1] * kk * 16, bx0, by0, bx1, by1, r2);
+                                    if (box_seen(r2[0], r2[1], r2[2], r2[3], prio)) { kk = 1 << 20; break; }
+                                    if (out_of_output(r2)) break;
+                                }
+                                if (kk < best) { best = kk; way_x = d[0]; way_y = d[1]; }
+                            }
+                        }
+                        g.ux = way_x; g.uy = way_y;
                         // Frames from its first step until the native picture
                         // shows it (camera as now).
-                        for (int k = 1; k <= kHorizon; ++k) {
+                        // (chase: he stands on his spot while the text is up, no meeting
+                        // further along his walk)
+                        for (int k = 1; k <= kHorizon && !pl.chase; ++k) {
                             const int o16 = k * v;
                             int r2[4];
-                            sbox(dx16 + pl.ux * o16, dy16 + pl.uy * o16, bx0, by0, bx1, by1, r2);
+                            sbox(dx16 + way_x * o16, dy16 + way_y * o16, bx0, by0, bx1, by1, r2);
                             if (box_seen(r2[0], r2[1], r2[2], r2[3], prio)) { g.seen_after = k; break; }
                         }
                         // Start beyond the output edge, back along its line.
                         int k = 0;
                         for (; k < 512; ++k) {
                             int r2[4];
-                            sbox(dx16 - pl.ux * k * 16, dy16 - pl.uy * k * 16, bx0, by0, bx1, by1, r2);
+                            sbox(dx16 - way_x * k * 16, dy16 - way_y * k * 16, bx0, by0, bx1, by1, r2);
                             if (out_of_output(r2)) break;
                         }
-                        g.qx16 = dx16 - pl.ux * (k + 2) * 16; g.qy16 = dy16 - pl.uy * (k + 2) * 16;
+                        g.qx16 = dx16 - way_x * (k + 2) * 16; g.qy16 = dy16 - way_y * (k + 2) * 16;
                         g.hide_k = k;
                         // Not through a blocking map cell where the output shows
                         // the way (round 18, the user: room 210 line 27's Kumatora
@@ -6402,7 +6824,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                         bool walled = false;
                         if (actor)
                             for (int s = 1; s <= k + 2 && !walled; ++s) {
-                                const int fx = (dx16 - pl.ux * s * 16) >> 4, fy = (dy16 - pl.uy * s * 16) >> 4;
+                                const int fx = (dx16 - way_x * s * 16) >> 4, fy = (dy16 - way_y * s * 16) >> 4;
                                 int r3[4];
                                 sbox(fx * 16, fy * 16, bx0, by0, bx1, by1, r3);
                                 if (out_of_output(r3)) break;
@@ -6447,8 +6869,17 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                         // him, walks in from the top edge during Wess's line.
                         // (round 25: the slot's sprite from RAM; a hidden actor has
                         // no drawn entry yet, room 31's Pigmask)
-                        g.listed = wall_ok(room, m.u16(kObjects + kObjectStride * std::uint32_t(id) + 0x88), dx16 >> 4, dy16 >> 4);
+                        g.listed = pl.chase || wall_ok(room, m.u16(kObjects + kObjectStride * std::uint32_t(id) + 0x88), dx16 >> 4, dy16 >> 4);
                         const int peek_k = g.listed ? 1 << 10 : 16;
+                        // (round 51) behind a text, more than 24 px short of its
+                        // spot if it waits just inside the edge, and seen there
+                        // within its first steps: it has the whole text to come, it
+                        // walks in and waits on its spot (room 37: Boney at the
+                        // tunnel's mouth, 40 px short, jumped as the native picture
+                        // showed him). MOTHER3_WS_ON_SPOT=0: old.
+                        static const bool on_spot = env_on("MOTHER3_WS_ON_SPOT");
+                        g.on_spot = on_spot && g.open && g.open_now && !g.listed && !walled && g.seen_after > 2 && pl.move_after <= 2 &&
+                                    (k - 16) * 16 > v * g.seen_after / 8 + 24 * 16;
                         if (g.open && g.seen_after <= 2 && -v * pl.move_after - (peek_k - k) * 16 > 32) {
                             static std::array<unsigned, 25> told{};
                             if (unsigned(frame_counter) - told[std::size_t(id)] > 120)
@@ -6471,7 +6902,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                             bool through = false;
                             for (int s = 1; s <= k + 2 && !through; ++s) {
                                 int r3[4];
-                                sbox(dx16 - pl.ux * s * 16, dy16 - pl.uy * s * 16, bx0, by0, bx1, by1, r3);
+                                sbox(dx16 - way_x * s * 16, dy16 - way_y * s * 16, bx0, by0, bx1, by1, r3);
                                 through = box_seen(r3[0], r3[1], r3[2], r3[3], prio);
                             }
                             if (through && !g.native_walk) {
@@ -6488,9 +6919,20 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                 // appears as near the edge as its own pace still
                                 // allows, on its walk line, and walks to its spot by
                                 // its first step (round 17, the user; room 31's old man).
-                                const int s16 = std::max(16, cap * std::max(1, pl.wait_move));
-                                g.qx16 = dx16 - pl.ux * s16; g.qy16 = dy16 - pl.uy * s16;
+                                // (round 51; Claus was seen to teleport as he
+                                // comes into the jail) Room 109, line 6: Claus shown in the
+                                // doorway 17 frames into the scene. Placed 10 px short of
+                                // his spot he counted as a waiting copy in view, the round
+                                // 32 rule parked him back beyond the output edge, and his
+                                // hair came up through the dark under the room until he
+                                // jumped 50 px onto himself. One placed here walks at once,
+                                // at its own pace, and is never parked.
+                                // MOTHER3_WS_NEAR_SPOT=0: old.
+                                static const bool near_spot = env_on("MOTHER3_WS_NEAR_SPOT");
+                                const int s16 = std::max(16, (near_spot ? v : cap) * std::max(1, pl.wait_move));
+                                g.qx16 = dx16 - way_x * s16; g.qy16 = dy16 - way_y * s16;
                                 g.hide_k = s16 >> 4;
+                                if (near_spot) g.departed = true;
                                 std::fprintf(stderr, "[mother3:obj] guard obj%d travel in: too far from the edge (%d px); appears %d px "
                                              "from its spot frame=%u\n", id, dist0 >> 4, s16 >> 4, unsigned(frame_counter));
                             }
@@ -6872,13 +7314,22 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     };
                     const int ux = p.lvx16 > 0 ? 1 : p.lvx16 < 0 ? -1 : 0, uy = p.lvy16 > 0 ? 1 : p.lvy16 < 0 ? -1 : 0;
                     const bool clear = walking && way_out_clear(ux, uy);
-                    if (walking && !clear)
-                        std::fprintf(stderr, "[mother3:obj] guard obj%d vanish at %d,%d walking into the native picture: left to "
-                                     "the game frame=%u\n", id, p.fx16 >> 4, p.fy16 >> 4, unsigned(frame_counter));
                     // A standing actor put far away out of the output (shown
                     // there, a teleport): walked out toward its new place (the
                     // user's rule: a teleport is walked; room 69: Lucas taken
                     // from the right margin to x 1655 vanished on the spot).
+                    // (round 51) Room 32, the talk at the bridge (line 13): two men walk
+                    // up under the native picture's bottom bar, and as the scene ends the
+                    // game puts both back where they started. The first had just stopped:
+                    // the mean of his last steps said 2/16 px a frame, and his part inside
+                    // the native picture was not drawn, so he sank for 160 frames without
+                    // a head. The second still walked, up into the picture, and vanished.
+                    // Now: at the pace of the last second, drawn whole (the game draws
+                    // him elsewhere), and one that walked into the picture turns back the
+                    // way it was put. MOTHER3_WS_PUT_AWAY_WALK=0: old.
+                    static const bool put_walk = env_on("MOTHER3_WS_PUT_AWAY_WALK");
+                    const int put_pace = put_walk ? std::max(natural16(), std::min(pace_[std::size_t(id)].peak16, int(kGuardWalkStep16)))
+                                                  : natural16();
                     bool put_away = false;
                     int pux = 0, puy = 0;
                     // (round 39, slot 1; the user) Room 700, the mole game: the game parks the
@@ -6886,7 +7337,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     // walk crossed the stage for ~200 frames. Party members there are
                     // left to the game like the other two. MOTHER3_WS_PARTY_PARK_700=0: off.
                     static const bool park700 = [] { const char* e = std::getenv("MOTHER3_WS_PARTY_PARK_700"); return !(e && *e == '0'); }();
-                    if (!walking && n.listed && n.raw_shown && (n.known ? dist > 12 : put_far) && !(park700 && room == 700 && id < 5)) {
+                    if ((!walking || (put_walk && !clear && !n.seen)) && n.listed && n.raw_shown && (n.known ? dist > 12 : put_far) &&
+                        !(park700 && room == 700 && id < 5)) {
                         const int ddx = (n.known ? n.fx16 : n.x16) - p.fx16, ddy = (n.known ? n.fy16 : n.y16) - p.fy16;
                         if (std::abs(ddx) >= std::abs(ddy)) pux = ddx > 0 ? 1 : -1; else puy = ddy > 0 ? 1 : -1;
                         put_away = way_out_clear(pux, puy);
@@ -6899,13 +7351,16 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                             int b[4] = {pr[0], pr[1], pr[2], pr[3]};
                             int len = 0;
                             for (; len < 512 && !out_of_output(b); ++len) { b[0] += pux; b[2] += pux; b[1] += puy; b[3] += puy; }
-                            if (len * 16 > natural16() * kGuardMaxAge) {
+                            if (len * 16 > put_pace * kGuardMaxAge) {
                                 std::fprintf(stderr, "[mother3:obj] guard obj%d put away: its walk out (%d px at %d/16) outlasts the "
-                                             "guard: left to the game frame=%u\n", id, len, natural16(), unsigned(frame_counter));
+                                             "guard: left to the game frame=%u\n", id, len, put_pace, unsigned(frame_counter));
                                 put_away = false;
                             }
                         }
                     }
+                    if (walking && !clear && !put_away)
+                        std::fprintf(stderr, "[mother3:obj] guard obj%d vanish at %d,%d walking into the native picture: left to "
+                                     "the game frame=%u\n", id, p.fx16 >> 4, p.fy16 >> 4, unsigned(frame_counter));
                     const VanishWalkOut* vwo = nullptr;
                     {
                         static const bool draco_on = [] { const char* e = std::getenv("MOTHER3_WS_DRACO"); return !(e && *e == '0'); }();
@@ -6935,11 +7390,12 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                         g = Guard{};
                         g.kind = Guard::kExit;
                         g.qx16 = p.fx16; g.qy16 = p.fy16;
-                        g.ex16 = pux * natural16(); g.ey16 = puy * natural16();   // its own pace (round 16c)
-                        std::fprintf(stderr, "[mother3:obj] guard obj%d vanish at %d,%d standing, put away to %d,%d: walks out, "
-                                     "step %d,%d frame=%u\n", id, p.fx16 >> 4, p.fy16 >> 4, (n.known ? n.fx16 : n.x16) >> 4,
-                                     (n.known ? n.fy16 : n.y16) >> 4, g.ex16,
-                                     g.ey16, unsigned(frame_counter));
+                        g.ex16 = pux * put_pace; g.ey16 = puy * put_pace;   // its own pace (round 16c)
+                        g.native_exit = put_walk && !n.seen;
+                        std::fprintf(stderr, "[mother3:obj] guard obj%d vanish at %d,%d %s, put away to %d,%d: walks out, "
+                                     "step %d,%d%s frame=%u\n", id, p.fx16 >> 4, p.fy16 >> 4, walking ? "walking" : "standing",
+                                     (n.known ? n.fx16 : n.x16) >> 4, (n.known ? n.fy16 : n.y16) >> 4, g.ex16, g.ey16,
+                                     g.native_exit ? " (native too)" : "", unsigned(frame_counter));
                     } else if (walking && clear && tracks_[std::size_t(id)].mode != Track::kExit) {
                         // (an actor whose continuity exit copy already runs on,
                         // and dashes off, is left to it: round 17 triage, room 17's
@@ -7157,7 +7613,8 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                     if (box_seen(r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy, body[std::size_t(id)].prio))
                                         seen_first = true;
                                 }
-                                if (!seen_first) meets = true;
+                                static const bool far_behind = env_on("MOTHER3_WS_FAR_BEHIND");
+                                if (!seen_first && !(far_behind && std::max(std::abs(dx), std::abs(dy)) > kFarBehind)) meets = true;
                             }
                             if (!meets) {
                                 std::fprintf(stderr, "[mother3:obj] guard obj%d walks off its spot: a copy at its own pace would not "
@@ -7235,6 +7692,23 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                     std::max(1, g.v16);
                         }
                     }
+                    // (round 51) the way round (MOTHER3_WS_WAY_ROUND): out over one
+                    // edge, then from beyond the one behind the put spot
+                    if (g.via) {
+                        int rv[4];
+                        sbox(g.qx16, g.qy16, g.bx0, g.by0, g.bx1, g.by1, rv);
+                        if (g.via == 1 && out_of_output(rv)) { g.via = 2; g.departed = false; }
+                        if (g.via == 2 && g.departed) g.via = 0;   // on its way in: a travel like any other
+                        if (g.via == 1) {
+                            tx = g.qx16 + g.via_x * 1024; ty = g.qy16 + g.via_y * 1024;
+                        } else if (g.via == 2) {
+                            for (int s = 1; s < 256; ++s) {
+                                g.qx16 = tx + g.in_x * s * 16; g.qy16 = ty + g.in_y * s * 16;
+                                sbox(g.qx16, g.qy16, g.bx0, g.by0, g.bx1, g.by1, rv);
+                                if (out_of_output(rv)) break;
+                            }
+                        }
+                    }
                     // An entrance behind the player's input (open wait): the copy
                     // waits on its line where, once that input is in, its own
                     // pace brings it to the meeting point exactly in time: out
@@ -7305,13 +7779,23 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                 g.hurry = false;
                             }
                         }
-                        s16 = std::clamp(s16, -hide_now * 16, g.listed ? 0 : (-g.hide_k + kPeek) * 16);
+                        s16 = std::clamp(s16, -hide_now * 16, g.listed || g.on_spot ? 0 : (-g.hide_k + kPeek) * 16);
                         if (g.fresh && !g.departed && hide_now > g.hide_k && s16 == -hide_now * 16) {
                             g.qx16 = g.dest16x + g.ux * s16; g.qy16 = g.dest16y + g.uy * s16;
                         }
-                        tx = g.dest16x + g.ux * s16; ty = g.dest16y + g.uy * s16;
-                        staging = true;
-                        staged_hidden = s16 <= -hide_now * 16;
+                        // (round 51) A copy already past that point does not go back to
+                        // it: room 364, the Pigmasks at the skeletons, had walked in
+                        // when the script came to a wait; the copies turned round,
+                        // walked back to the edge and jumped 34-60 px onto their actors
+                        // as the game showed them. It goes on to its spot and stands
+                        // there. MOTHER3_WS_NO_BACK=0: old.
+                        static const bool no_back = env_on("MOTHER3_WS_NO_BACK");
+                        const int past16 = (g.qx16 - g.dest16x) * g.ux + (g.qy16 - g.dest16y) * g.uy - s16;
+                        if (!(no_back && g.departed && g.vis && (g.ux || g.uy) && past16 > 8 * 16)) {
+                            tx = g.dest16x + g.ux * s16; ty = g.dest16y + g.uy * s16;
+                            staging = true;
+                            staged_hidden = s16 <= -hide_now * 16;
+                        }
                     }
                     const int dist = std::max(std::abs(tx - g.qx16), std::abs(ty - g.qy16));
                     const int need = (dist + g.v16 - 1) / std::max(1, g.v16) + extra;
@@ -7557,6 +8041,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                         else if ((g.fresh || g.native_walk) && (g.had_put || (clean_due && (g.clean || (clean_any && g.nowait)))) && g.hidden && !g.stepped && !staging && left > 0 &&
                                  need < dl)
                             sp = std::max(std::max(1, g.v16 * (g.native_walk ? 7 : 5) / 8), std::min(g.v16, (dist + left - 1) / left));
+                        if (g.via == 1) sp = g.v16;
                         mx = std::clamp(tx - g.qx16, -sp, sp);
                         my = std::clamp(ty - g.qy16, -sp, sp);
                         // Never deeper into the natively seen picture than where it
@@ -7713,6 +8198,12 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                     if (box_seen(r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy, body[std::size_t(id)].prio))
                                         seen_first = true;
                                 }
+                                // (round 51) nor one that far behind an actor that walks
+                                // away from it: it only meets it if the actor stops for
+                                // seconds (room 364: 219 px, a jump of 156 as the native
+                                // picture showed the ape). MOTHER3_WS_FAR_BEHIND=0: old.
+                                static const bool far_behind = env_on("MOTHER3_WS_FAR_BEHIND");
+                                if (far_behind && !meets && std::max(std::abs(dx), std::abs(dy)) > kFarBehind) seen_first = true;
                                 if (seen_first && travel_on) {
                                     std::fprintf(stderr, "[mother3:obj] guard obj%d pop-in walks (first step %d,%d): a copy from "
                                                  "%d,%d at its own pace would not meet it before the native picture shows "
@@ -7753,6 +8244,15 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                             bool ok = hok || vok;
                             if (hok && (!vok || std::abs(hx) <= std::abs(vy))) { dx = hx; dy = hy; axis = ha; }
                             else if (vok) { dx = vx; dy = vy; axis = va; }
+                            // (round 51) An axis the origin lies on by less than a quarter
+                            // of the way is no side: room 348's monkey, put from 184,287 to
+                            // 840,288, came down the wall from the top edge for that one
+                            // pixel and jumped to the floor. The nearest edge then: the
+                            // right one, she walks left from there.
+                            // MOTHER3_WS_PUT_SIDE=0: old.
+                            static const bool put_side = env_on("MOTHER3_WS_PUT_SIDE");
+                            if (put_side && ok && std::abs(axis == 0 ? ox : oy) * 4 < std::max(std::abs(ox), std::abs(oy)))
+                                ok = edge_way(r, body[std::size_t(id)].prio, &dx, &dy, &axis);
                             if (ok) {
                                 g.qx16 = n.fx16 + dx * 16; g.qy16 = n.fy16 + dy * 16;
                                 g.axis = axis;
@@ -8326,19 +8826,28 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         }
     }
     // (round 21, slot 4) Stand-ins (kStandIns): start, walk, hand over.
-    {
+    for (auto& si : stand_ins_) {
         static const bool stand_on = [] { const char* e = std::getenv("MOTHER3_WS_STAND_IN"); return !(e && *e == '0'); }();
-        auto& si = stand_in_;
         if (si.on && (!stand_on || !contiguous || si.room != int(room))) si = StandIn{};
         if (stand_on && contiguous && !si.on && script) {
             for (int i = 0; i < actor_count && !si.on; ++i) {
                 const auto& a = actors[i];
-                if (a.virt) continue;
                 const unsigned spr = m.u16(a.o + 0x88);
                 const int ax = m.s16(a.o) >> 4, ay = m.s16(a.o + 2) >> 4;
                 for (int r = 0; r < int(std::size(kStandIns)); ++r) {
                     const auto& rt = kStandIns[r];
-                    if (rt.room != room || rt.sprite != spr || ax != rt.pt[0][0] || ay != rt.pt[0][1]) continue;
+                    if (a.virt && !rt.hidden) continue;
+                    if (rt.room != room || rt.sprite != spr) continue;
+                    if (ax != rt.pt[0][0] || ay != rt.pt[0][1]) {
+                        static const bool near_on = env_on("MOTHER3_WS_STAND_NEAR");
+                        const std::uint32_t npc = m.u32(kLogicPc);
+                        if (!near_on || !(rt.near_x || rt.near_y) || std::abs(ax - rt.pt[0][0]) > rt.near_x ||
+                            std::abs(ay - rt.pt[0][1]) > rt.near_y || npc < rt.start_lo || npc >= rt.start_hi)
+                            continue;
+                    }
+                    bool taken = false;
+                    for (const auto& o : stand_ins_) taken = taken || (&o != &si && o.on && (o.id == a.id || o.route == r));
+                    if (taken) continue;
                     if (rt.unseen && body[std::size_t(a.id)].seen) continue;   // the native picture still shows it
                     if (rt.hidden_start && (pres_[std::size_t(a.id)].vis || body[std::size_t(a.id)].seen)) continue;
                     int lead = -1;
@@ -8358,7 +8867,9 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     }
                     si.on = true; si.id = a.id; si.room = int(room); si.route = r; si.leg = 1; si.age = 0; si.wait = 0;
                     const bool from = rt.from_x || rt.from_y;
-                    si.qx16 = (from ? rt.from_x : rt.pt[0][0]) * 16; si.qy16 = (from ? rt.from_y : rt.pt[0][1]) * 16;
+                    const bool here = !from && (rt.near_x || rt.near_y);
+                    si.qx16 = here ? ax * 16 : (from ? rt.from_x : rt.pt[0][0]) * 16;
+                    si.qy16 = here ? ay * 16 : (from ? rt.from_y : rt.pt[0][1]) * 16;
                     if (lead >= 0 && !rt.depart) {
                         // as far back on from's side as its pace covers until the step
                         const int sx = rt.from_x < rt.pt[0][0] ? -1 : rt.from_x > rt.pt[0][0] ? 1 : 0;
@@ -8401,7 +8912,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
         if (si.on) {
             const Actor* a = nullptr;
             for (int i = 0; i < actor_count; ++i)
-                if (actors[i].id == si.id && !actors[i].virt) a = &actors[i];
+                if (actors[i].id == si.id && (!actors[i].virt || kStandIns[si.route].hidden)) a = &actors[i];
             const auto& rt = kStandIns[si.route];
             if (!a || m.u16(a->o + 0x88) != rt.sprite || si.age > 900) {
                 std::fprintf(stderr, "[mother3:obj] stand-in obj%d dropped (%s) frame=%u\n", si.id, a ? "too long" : "gone",
@@ -9025,6 +9536,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     const std::size_t first = pieces.size();
                     push_rom(i, f, gx + delta_x, gy + delta_y, prio, pieces);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].order = copy_order(i, dr.qy16);
+                    copy_drawn(i, dr.qx16, dr.qy16);
                     push_shadow(i, gx + delta_x, gy + shadow_dy + delta_y, prio, false);
                     for (std::size_t k = first; k < pieces.size(); ++k) { pieces[k].presented = true; pieces[k].native = true; }
                     continue;
@@ -9052,6 +9564,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     const std::size_t first = pieces.size();
                     push_rom(i, f, gx + delta_x, gy + delta_y, prio, pieces);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].order = copy_order(i, es.qy16);
+                    copy_drawn(i, es.qx16, es.qy16);
                     push_shadow(i, gx + delta_x, gy + shadow_dy + delta_y, prio, false);
                     for (std::size_t k = first; k < pieces.size(); ++k) { pieces[k].presented = true; pieces[k].native = true; }
                     continue;
@@ -9081,6 +9594,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     const std::size_t first = pieces.size();
                     push_rom(i, f, gx + delta_x, gy + delta_y, prio, pieces);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].order = copy_order(i, rs.qy16);
+                    copy_drawn(i, rs.qx16, rs.qy16);
                     push_shadow(i, gx + delta_x, gy + shadow_dy + delta_y, prio, false);
                     // (round 28b: the user lets them arrive after the native picture
                     // shows their spot: the walker is drawn there too, the actor's
@@ -9091,7 +9605,9 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 if (s.stand) {
                     // (round 21, slot 4) the stand-in: its own walk on the
                     // actor's way, in the native picture too.
-                    auto& si = stand_in_;
+                    StandIn* const sp = stand_in_of(a.id);
+                    if (!sp) { ++stats_.hidden; continue; }
+                    auto& si = *sp;
                     RomFrame f;
                     unsigned next = si.counter;
                     const auto& srt = kStandIns[si.route];
@@ -9122,8 +9638,13 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     const std::size_t first = pieces.size();
                     push_rom(i, f, gx + delta_x, gy + delta_y, prio, pieces);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].order = copy_order(i, si.qy16);
+                    copy_drawn(i, si.qx16, si.qy16);
                     push_shadow(i, gx + delta_x, gy + shadow_dy + delta_y, prio, false);
-                    for (std::size_t k = first; k < pieces.size(); ++k) { pieces[k].presented = true; pieces[k].native = true; }
+                    for (std::size_t k = first; k < pieces.size(); ++k) {
+                        pieces[k].presented = true; pieces[k].native = true;
+                        pieces[k].edge = srt.left_edge;
+                        pieces[k].edge_ox = shake_x + delta_x - cam_x; pieces[k].edge_oy = shake_y + delta_y - cam_y;
+                    }
                     continue;
                 }
                 if (s.pose) {
@@ -9199,6 +9720,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                     push_rom(i, f, gx + delta_x, gy + delta_y, prio, pieces);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].order = copy_order(i, g.qy16);
                     for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].presented = true;
+                    copy_drawn(i, g.qx16, g.qy16);
                     const std::size_t shadow_first = pieces.size();
                     push_shadow(i, gx + delta_x, gy + shadow_dy + delta_y, prio, false);
                     for (std::size_t k = shadow_first; k < pieces.size(); ++k) pieces[k].presented = true;
@@ -9290,6 +9812,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 const std::size_t first = pieces.size();
                 push_rom(i, f, a.sx + delta_x + s.dx, a.sy + delta_y + s.dy, prio, pieces);
                 for (std::size_t k = first; k < pieces.size(); ++k) pieces[k].presented = true;
+                copy_drawn(i, t.qx16, t.qy16);
                 bool inside = false;
                 // (round 20) none of it on the output rows the letterbox bars
                 // leave visible (behind a bar): for keep-gone (section 1)
@@ -9344,6 +9867,14 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 // the native rect is drawn there too (no cut at the edge)
                 if (t.mode != Track::kExit) t.edge_exit = false;
                 if (t.mode == Track::kExit && t.edge_exit)
+                    for (std::size_t k = first; k < pieces.size(); ++k) { pieces[k].native = true; pieces[k].fade_hold = true; }
+                // (round 51; the user) a walk over that sets
+                // off on the old spot across the native edge (wp_leave): the same.
+                // Room 17: Jackie walks left and the script puts him at 408,808
+                // while half of him is still inside the native edge; the walk went
+                // on with that half missing for 16 frames. MOTHER3_WS_LEAVE_NATIVE=0: old.
+                static const bool leave_native = [] { const char* e = std::getenv("MOTHER3_WS_LEAVE_NATIVE"); return !(e && *e == '0'); }();
+                if (leave_native && t.mode == Track::kConverge && t.wp_leave)
                     for (std::size_t k = first; k < pieces.size(); ++k) { pieces[k].native = true; pieces[k].fade_hold = true; }
                 if (t.mode == Track::kExit) ++stats_.continued;
                 else if (t.mode == Track::kEnter) ++stats_.entering;
@@ -13188,6 +13719,186 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                                  p.owner, p.kind, p.from_rom ? 1 : 0, unsigned(p.rom), p.tile, p.x, p.y, p.shape, p.size, p.palette,
                                  p.presented ? 1 : 0, p.oam, p.priority, p.order, unsigned(frame_counter));
     }
+    // (round 51; the user) Depth of a
+    // copy: by its own feet against the feet of whoever it overlaps, each where
+    // it is drawn (the guest's rule, sub_08032958). A continuity copy had the
+    // rank of its actor's real place: room 17, Bateau walks off to the left on
+    // row 880 while the script has him parked at 152,704, so he passed behind
+    // the frog on row 863. A guard copy or stand-in is ranked by its own feet
+    // (copy_order) but over the others' real places: two copies side by side
+    // could tie (room 17, Lighter and Fuel walking in). Only a copy whose order
+    // is wrong against an overlapping sprite of the same priority changes: it
+    // takes its neighbour's order and the place in the list right after (behind)
+    // or before (in front of) it, as the first one drawn wins. Copies between
+    // others that are copies too are settled over a few passes, the actors the
+    // game draws first. MOTHER3_WS_TRACK_DEPTH=0: the ranks.
+    std::array<int, 25> index_of{};
+    index_of.fill(-1);
+    for (int i = 0; i < actor_count; ++i)
+        if (actors[i].id >= 0 && actors[i].id < 25) index_of[std::size_t(actors[i].id)] = i;
+    // Actor j drawn in front of actor i, both by the feet they are drawn with.
+    // Two that walk side by side step on different frames, so their feet are a
+    // row apart on some frames and level on others: such a pair keeps the order
+    // it had the frame before. Two on one spot (a party that comes in or parts
+    // from its gathering point) have the order the game draws them in, by their
+    // real places: by the row or two one of them was ahead they swapped, and
+    // swapped back as the game drew them (room 210, Kumatora and Wess).
+    struct PairDepth { int frame = -1000, flip = -1000; bool front = false; };
+    static std::array<std::array<PairDepth, 25>, 25> pair_depth{};   // [lower id][higher id]: the lower one in front
+    auto drawn_in_front = [&](int j, int i) {
+        const auto &ai = actors[i], &aj = actors[j];
+        int ki = drawn_key[std::size_t(i)], kj = drawn_key[std::size_t(j)];
+        if (ai.id < 5 && aj.id < 5 && !ai.virt && !aj.virt) {   // MOTHER3_WS_PARTY_DEPTH's rule for the party
+            const int yi = (m.s16(ai.o + 2) >> 4) + ki - ai.key, yj = (m.s16(aj.o + 2) >> 4) + kj - aj.key;
+            if (yi != yj && std::abs(yi - yj) <= 24) { ki = yi; kj = yj; }
+        }
+        const bool stacked = std::abs(drawn_x[std::size_t(i)] - drawn_x[std::size_t(j)]) <= 6 && std::abs(ki - kj) <= 4;
+        if (stacked) { ki = ai.key; kj = aj.key; }
+        bool front = kj != ki ? kj > ki : j < i;
+        const int now = int(frame_counter), lo = std::min(ai.id, aj.id), hi = std::max(ai.id, aj.id);
+        if (lo < 0 || hi >= 25 || lo == hi) return front;
+        auto& pd = pair_depth[std::size_t(lo)][std::size_t(hi)];
+        const bool known = now - pd.frame >= 0 && now - pd.frame <= 2, j_low = aj.id == lo;
+        if (known && !stacked && std::abs(kj - ki) <= 1) front = pd.front == j_low;
+        if (known && pd.front != (front == j_low)) {
+            static const int level = [] { const char* e = std::getenv("MOTHER3_WS_ACTOR_AUDIT"); return e ? std::atoi(e) : 0; }();
+            if (level >= 2 && now - pd.flip < 12)
+                std::fprintf(stderr, "[mother3:audit2] copy depth flips obj%d obj%d (keys %d/%d) room=%u frame=%d\n", aj.id, ai.id, kj, ki,
+                             unsigned(m.u16(kCurRoom)), now);
+            pd.flip = now;
+        }
+        pd.frame = now; pd.front = front == j_low;
+        return front;
+    };
+    auto overlap_px = [](const Piece& a, const Piece& b) {
+        const int x = std::min(a.x + piece_w(a), b.x + piece_w(b)) - std::max(a.x, b.x);
+        const int y = std::min(a.y + piece_h(a), b.y + piece_h(b)) - std::max(a.y, b.y);
+        return x > 0 && y > 0 ? x * y : 0;
+    };
+    {
+        static const bool on = env_on("MOTHER3_WS_TRACK_DEPTH");
+        bool again = on && drawn_copy.any();
+        for (int pass = 0; again && pass < 4; ++pass) {
+            again = false;
+            for (int i = 0; i < actor_count; ++i) {
+                if (!drawn_copy.test(std::size_t(i))) continue;
+                const int id = actors[i].id;
+                auto mine = [&](const Piece& p) { return p.owner == id && p.kind == 1 && p.presented; };
+                using Key = std::pair<int, int>;   // order, place in the list
+                Key front{-1, -1}, behind{1000, 0}, real_front = front, real_behind = behind;
+                bool wrong = false;
+                for (std::size_t k = 0; k < pieces.size(); ++k) {
+                    const auto& p = pieces[k];
+                    if (!mine(p)) continue;
+                    for (std::size_t q = 0; q < pieces.size(); ++q) {
+                        const auto& o = pieces[q];
+                        if (o.kind > 1 || o.owner < 0 || o.owner >= 25 || o.owner == id || p.priority != o.priority) continue;
+                        const int j = index_of[std::size_t(o.owner)];
+                        if (j < 0 || !overlap_px(p, o)) continue;
+                        const bool f = drawn_in_front(j, i);
+                        const Key ko{o.order, int(q)}, kp{p.order, int(k)};
+                        if (f) front = std::max(front, ko); else behind = std::min(behind, ko);
+                        if (!drawn_copy.test(std::size_t(j))) {
+                            if (f) real_front = std::max(real_front, ko); else real_behind = std::min(real_behind, ko);
+                        }
+                        wrong = wrong || (f ? kp < ko : ko < kp);
+                    }
+                }
+                if (!wrong) continue;
+                if (!(front < behind)) { front = real_front; behind = real_behind; }
+                if (!(front < behind) || (front.first < 0 && behind.first >= 1000)) continue;
+                const bool after = front.first >= 0;
+                const Key at = after ? front : behind;
+                std::vector<Piece> body, rest;
+                for (const auto& p : pieces) if (mine(p)) body.push_back(p);
+                for (auto& p : body) p.order = at.first;
+                rest.reserve(pieces.size());
+                for (std::size_t k = 0; k < pieces.size(); ++k) {
+                    const bool here = int(k) == at.second;
+                    if (here && !after) rest.insert(rest.end(), body.begin(), body.end());
+                    if (!mine(pieces[k])) rest.push_back(pieces[k]);
+                    if (here && after) rest.insert(rest.end(), body.begin(), body.end());
+                }
+                pieces.swap(rest);
+                again = true;
+            }
+        }
+    }
+    // (round 51) A copy on its way in reaches over the native picture's edge while
+    // the game does not draw its actor there yet: only the part outside showed, and
+    // Fassad (chapter 3's opening, room 29) lost his body for 25 frames, two boots
+    // walking. It is drawn whole, as a leaving copy is (native_exit), as long as it
+    // is within a body's width of that edge. MOTHER3_WS_SEAM_WHOLE=0: old.
+    {
+        static const bool seam_whole = env_on("MOTHER3_WS_SEAM_WHOLE");
+        constexpr int kSeamReach = 32;
+        for (int i = 0; seam_whole && i < actor_count; ++i) {
+            const auto& a = actors[i];
+            if (a.id < 0 || a.id >= 25) continue;
+            const auto& gs = guards_[std::size_t(a.id)];
+            const bool coming = gs.kind == Guard::kTravel && gs.hidden;
+            // (handed over: the game's sprite shows a frame or two later)
+            const bool tail = !coming && unsigned(frame_counter) <= seam_until_[std::size_t(a.id)] &&
+                              seam_until_[std::size_t(a.id)] - unsigned(frame_counter) <= 3;
+            if (!coming && !tail) continue;
+            int x0 = 1000, y0 = 1000, x1 = -1000, y1 = -1000;
+            bool there = false;   // the game's own sprite of it
+            for (const auto& p : pieces) {
+                if (p.owner != a.id) continue;
+                there = there || (p.kind == 0 && p.oam >= 0 && !p.presented);
+                if (p.kind != 1 || !(p.presented || tail)) continue;
+                x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x + piece_w(p)); y1 = std::max(y1, p.y + piece_h(p));
+            }
+            if (there || x1 <= 0 || x0 >= 240 || y1 <= 0 || y0 >= 160) continue;
+            if (x0 >= kSeamReach && x1 <= 240 - kSeamReach && y0 >= kSeamReach && y1 <= 160 - kSeamReach) continue;
+            for (auto& p : pieces)
+                if (p.owner == a.id && (p.presented || (tail && p.kind != 0))) p.native = true;
+            if (coming) seam_until_[std::size_t(a.id)] = unsigned(frame_counter) + 3;
+        }
+    }
+    // Audits (MOTHER3_WS_ACTOR_AUDIT=2): a copy drawn in front of a sprite it
+    // stands behind (or the other way round), and a copy that loses its part
+    // inside the native picture while the game does not draw the actor there.
+    {
+        static const int level = [] { const char* e = std::getenv("MOTHER3_WS_ACTOR_AUDIT"); return e ? std::atoi(e) : 0; }();
+        static std::array<unsigned, 25> said_depth{}, said_cut{};
+        for (int i = 0; level >= 2 && !repeat && i < actor_count; ++i) {
+            const auto& a = actors[i];
+            if (a.id < 0 || a.id >= 25) continue;
+            int in_px = 0, out_px = 0, at_x = 1000, at_y = 1000;
+            for (std::size_t k = 0; k < pieces.size(); ++k) {
+                const auto& p = pieces[k];
+                if (p.owner != a.id || p.kind != 1 || !p.presented) continue;
+                for (std::size_t q = 0; q < pieces.size(); ++q) {
+                    const auto& o = pieces[q];
+                    if (o.kind > 1 || o.owner < 0 || o.owner >= 25 || o.owner == a.id || index_of[std::size_t(o.owner)] < 0) continue;
+                    if (o.priority != p.priority || overlap_px(p, o) < 24) continue;
+                    const bool f = drawn_in_front(index_of[std::size_t(o.owner)], i);
+                    const bool drawn = o.order != p.order ? o.order < p.order : q < k;
+                    if (f == drawn || unsigned(frame_counter) - said_depth[std::size_t(a.id)] < 30) continue;
+                    said_depth[std::size_t(a.id)] = unsigned(frame_counter);
+                    std::fprintf(stderr, "[mother3:audit2] copy depth obj%d drawn %s obj%d (keys %d/%d, orders %d/%d, track %d) at %d,%d room=%u frame=%u\n",
+                                 a.id, drawn ? "behind" : "in front of", o.owner, drawn_key[std::size_t(i)],
+                                 drawn_key[std::size_t(index_of[std::size_t(o.owner)])], p.order, o.order,
+                                 int(tracks_[std::size_t(a.id)].mode), p.x - left_, p.y - top_, unsigned(m.u16(kCurRoom)),
+                                 unsigned(frame_counter));
+                }
+                if (p.native) continue;
+                for (int y = std::max(p.y, 0); y < std::min(p.y + piece_h(p), 160); ++y)
+                    if (!cover.rows.test(std::size_t(y))) in_px += std::max(0, std::min(p.x + piece_w(p), 240) - std::max(p.x, 0));
+                out_px += piece_w(p) * piece_h(p);
+                at_x = std::min(at_x, p.x); at_y = std::min(at_y, p.y);
+            }
+            bool there = false;   // the game's own sprite of it
+            for (const auto& p : pieces) there = there || (p.owner == a.id && p.kind == 0 && p.oam >= 0 && !p.presented);
+            if (in_px >= 40 && out_px - in_px >= 40 && !there && unsigned(frame_counter) - said_cut[std::size_t(a.id)] >= 30) {
+                said_cut[std::size_t(a.id)] = unsigned(frame_counter);
+                std::fprintf(stderr, "[mother3:audit2] copy cut at the native seam obj%d spr %03x track %d guard %d in %d of %d at %d,%d room=%u frame=%u\n",
+                             a.id, unsigned(m.u16(a.o + 0x88)), int(tracks_[std::size_t(a.id)].mode), int(guards_[std::size_t(a.id)].kind),
+                             in_px, out_px, at_x - left_, at_y - top_, unsigned(m.u16(kCurRoom)), unsigned(frame_counter));
+            }
+        }
+    }
     const auto* obj_pal = m.pal + 0x200;
     std::uint32_t drawn_mask[4] = {0, 0, 0, 0};   // per kind, bit = owner
     // Per actor: box of the body pixels written in the margins this frame
@@ -13200,7 +13911,7 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
     // the entries of the actors ranked in front of it (else just before those
     // of the actors behind it). MOTHER3_WS_NATIVE_ORDER=0: the rank as before.
     {
-        static const bool native_order_on = env_on("MOTHER3_WS_NATIVE_ORDER");
+        static const bool native_order_on = env_on("MOTHER3_WS_NATIVE_ORDER"), track_depth = env_on("MOTHER3_WS_TRACK_DEPTH");
         std::array<int, 25> oam_lo{}, oam_hi{}, rank_id{};
         oam_lo.fill(1000); oam_hi.fill(-1); rank_id.fill(-1);
         for (int i = 0; i < actor_count; ++i) rank_id[std::size_t(actors[i].id)] = rank[i];
@@ -13214,7 +13925,10 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
             int front_max = -1, behind_min = 1000;
             for (int j = 0; j < 25; ++j) {
                 if (j == p.owner || oam_hi[std::size_t(j)] < 0 || rank_id[std::size_t(j)] < 0) continue;
-                if (rank_id[std::size_t(j)] < p.order) front_max = std::max(front_max, oam_hi[std::size_t(j)]);
+                const int pi = index_of[std::size_t(p.owner)], pj = index_of[std::size_t(j)];
+                const bool front = track_depth && pi >= 0 && pj >= 0 && drawn_copy.test(std::size_t(pi))
+                                       ? drawn_in_front(pj, pi) : rank_id[std::size_t(j)] < p.order;
+                if (front) front_max = std::max(front_max, oam_hi[std::size_t(j)]);
                 else behind_min = std::min(behind_min, oam_lo[std::size_t(j)]);
             }
             if (front_max >= 0) p.native_order = std::min(127, front_max + 1);
@@ -13762,9 +14476,10 @@ bool ObjectView::prepare(const ViewMemory& m_in, const FieldView& field) {
                 m.u16(kObjects + kObjectStride * std::uint32_t(p.owner) + 0x88) == 0x21A)
                 continue;
             const int ty = p.vflip ? h - 1 - py : py;
+            const int first_x = p.first_x(y);
             for (int px = 0; px < w; ++px) {
                 const int x = p.x + px;
-                if (x < left_ || x >= left_ + width_ || x < p.clip_x0) continue;
+                if (x < left_ || x >= left_ + width_ || x < first_x) continue;
                 // (kNativeWalkIn pieces: also native pixels, flagged with
                 // order bit 7 so the engine composes them like a hardware OBJ)
                 // (round 25, slot 8) a native piece keeps order bit 7 on cover
@@ -14133,6 +14848,7 @@ void ObjectView::late_pieces(const std::array<std::int16_t, 128>& from, const st
         p.x += dx; p.y += dy;
         if (p.front) { p.front_ox += cx; p.front_oy += cy; }
         if (p.clip_x0 > -(1 << 19)) p.clip_x0 += cx;
+        if (p.edge) { p.edge_ox += cx; p.edge_oy += cy; }
     }
     // A pose of another number of pieces (a hen turning: one 16x16 piece, then
     // its comb and its body; the body was missing for that frame). An actor's
@@ -14205,9 +14921,10 @@ void ObjectView::late_row(int y) const {
         if (py < 0 || py >= h || p.x >= left_ + width_ || p.x + w <= left_ || (it.sink && y >= 160)) continue;
         const bool under_hud = y >= 0 && y < 160 && it.fill && L.cover.test(std::size_t(y)) && p.priority > L.cover_prio;
         const int ty = p.vflip ? h - 1 - py : py;
+        const int first_x = p.first_x(y);
         for (int px = 0; px < w; ++px) {
             const int x = p.x + px;
-            if (x < left_ || x >= left_ + width_ || x < p.clip_x0) continue;
+            if (x < left_ || x >= left_ + width_ || x < first_x) continue;
             const bool in_nat = x >= 0 && x < 240 && y >= 0 && y < 160 && (!under_hud || (L.native_cover && p.native && L.native_ok));
             if (in_nat && !(p.native && L.native_ok)) continue;
             unsigned index;

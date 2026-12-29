@@ -165,6 +165,7 @@ struct Placement {
     bool predicted = false;   // left/top come from FieldView::predict
     bool easing = false;      // converging on the clamp after held/predicted frames
     int hold = 0;
+    int seen_room = -1;       // room of the last VERIFIED placement
     // Diagnostics: what decided the last placement.
     const char* why = "default";
     int cam_x = 0, cam_y = 0;
@@ -296,6 +297,14 @@ void choose_placement(const FieldView& cam, const ViewMemory& m, bool immediate)
         // Coming from a different screen (menu, battle: default split) is a
         // scene cut, so the field appears directly at its place.
         if (!p.tracking && !p.predicted && p.hold == 0) snap = true;
+        // (round 51) The first verified frame of a room whose place was only
+        // predicted while it loaded (the camera of the room before): a cut too.
+        // Room 88, reached under a white screen: the picture slid 28 -> 19 ->
+        // 10 -> 0 and black blocks (above the map) showed on the white for
+        // three frames. MOTHER3_WS_FIRST_SNAP=0: old.
+        static const bool first_snap = [] { const char* e = std::getenv("MOTHER3_WS_FIRST_SNAP"); return !(e && *e == '0'); }();
+        if (first_snap && p.seen_room != room) snap = true;
+        p.seen_room = room;
         if (!snap && (!p.tracking || p.easing)) {
             const int target_left = left, target_top = top;
             left = ease(p.left, left);
@@ -317,6 +326,7 @@ void choose_placement(const FieldView& cam, const ViewMemory& m, bool immediate)
         p.predicted = false;
         p.room = room;
     } else if (transient_reason(view.reason(), m.u8(0x02004848), m.u8(0x02005C00))) {
+        if (m.u32(0x020281E0) & 2) p.seen_room = -1;   // (round 51) a room is loading (also the same one again): see first_snap
         int cam_x = 0, cam_y = 0;
         RoomExtent r;
         const unsigned game_mode = m.u8(0x02005C00);

@@ -797,6 +797,66 @@ bool FieldView::ropeway_ext(const ViewMemory& m) {
     return hash(0, kRopeBg1Hash) && hash(1, kRopeBg2Hash);
 }
 
+// ---- Room 29, the pig ship's door (round 51) ----
+// (the user) The door is
+// the ship's snout: script command 0x43 lifts it over the hull in four steps of
+// 8 px, as an animated block of BG1's map, metatiles 6..9 x 20..23. The snout
+// climbs out of the block, whose top row (world y 320) cut it straight: the GBA
+// has that row above the picture (camera y 336) and under the letterbox. All of
+// it is in the game: step s shows step 1's tile rows from its (s - 1)th on, so
+// the rows that left the block are the ones the steps before showed there, and
+// the arc that closes the outline (four rows, cut in step 1 already) is the
+// closed snout's, 4 px higher (its row 324 is step 1's row 320, pixel for
+// pixel), in the dark colour the open door's outline has. Outside the outline
+// the hull stays (the windows' lower edge in steps 3 and 4). Drawn as host tiles
+// above the native picture. MOTHER3_WS_SHIP_DOOR=0: off.
+void FieldView::build_snout() {
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_SHIP_DOOR"); return !(e && *e == '0'); }();
+    snout_ = 0;
+    if (!on || memory_.u16(0x0200C3AC) != 29 || !room_.valid || !layers_[1].active || layers_[1].mode != LayerMode::Room || !memory_.vram) return;
+    constexpr int kTop = 40, kLeft = 12;            // the block, in tiles
+    constexpr unsigned kFlat = 13, kOutline = 6;    // the hull's colour and the open door's outline (bank 9)
+    static constexpr std::uint16_t kSnout[4][4] = {{0x91C8, 0x91DD, 0x91DE, 0x91DF},    // the closed snout's top (the arc)
+                                                   {0x92DA, 0x92DB, 0x92DC, 0x92DD},    // step 1's first row
+                                                   {0x92FA, 0x92FB, 0x92FC, 0x92FD},    // step 2's
+                                                   {0x92E1, 0x92C9, 0x92CA, 0x92CB}};   // step 3's
+    Layer l{memory_};
+    if (!l.load(0) || l.w_mt != 16 || l.h_mt != 32) return;
+    const int c0 = l.map_cell(kLeft / 2, kTop / 2), step = ((c0 - 0x26C0) >> 4) + 1;
+    if (c0 < 0x26C0 || step > 4 || (c0 & 15)) return;
+    for (int k = 1; k < 4; ++k) if (l.map_cell(kLeft / 2 + k, kTop / 2) != c0 + k) return;
+    const std::uint32_t cb = ((memory_.io16(0x0A) >> 2) & 3) * 0x4000u;
+    auto nib = [&](std::uint16_t e, int x, int y) -> unsigned {
+        if (e & 0x400) x = 7 - x;
+        if (e & 0x800) y = 7 - y;
+        const std::uint32_t a = cb + (e & 0x3FFu) * 32u + unsigned(y) * 4u + unsigned(x >> 1);
+        if (a >= 0x10000u) return 0;
+        return (x & 1) ? memory_.vram[a] >> 4 : memory_.vram[a] & 0xF;
+    };
+    for (int r = 0; r < step; ++r) {
+        std::uint16_t hull[4];
+        for (int c = 0; c < 4; ++c) {
+            const int tx = kLeft + c, ty = kTop - step + r;
+            hull[c] = l.decode(l.map_cell(tx / 2, ty / 2), unsigned((ty & 1) * 2 + (tx & 1)));
+            if ((hull[c] >> 12) != 9) return;   // one bank per tile
+        }
+        for (int y = 0; y < 8; ++y) {
+            bool inside = false;
+            for (int x = 0; x < 32; ++x) {
+                unsigned p = kFlat;
+                if (r) p = nib(kSnout[r][x >> 3], x & 7, y);
+                else if (y >= 4 && nib(kSnout[0][x >> 3], x & 7, y - 4) != kFlat) p = kOutline;
+                inside |= p == kOutline;
+                if (!inside) p = nib(hull[x >> 3], x & 7, y);
+                std::uint8_t& b = g_host_bank[std::size_t(kGraveHostTileCount + r * 4 + (x >> 3)) * 32 + std::size_t(y * 4 + ((x & 7) >> 1))];
+                b = std::uint8_t(x & 1 ? (b & 0x0F) | (p << 4) : (b & 0xF0) | p);
+            }
+        }
+        for (int c = 0; c < 4; ++c) snout_entry_[std::size_t(r * 4 + c)] = std::uint16_t((kGraveHostTileCount + r * 4 + c) | 0x9000);
+    }
+    snout_ = step;
+}
+
 void FieldView::build_ropeway() {
     const ViewMemory& m = memory_;
     // The composites are rebuilt on every place(), from this frame's VRAM: the
@@ -1400,6 +1460,12 @@ bool select_rom(const char* sha1) {
 }
 bool rom_selected() { return g_rom_ok; }
 
+// A layer whose tilemap the game edited for an event, as last verified by a
+// layer with the same camera (lock's resolve). Shared by the field's view and
+// the fade probe: the fade goes on from the field's last frame.
+struct EditedLayer { bool on = false; unsigned room = 0; std::uint32_t frame = 0; int base_x = 0, base_y = 0, mismatched = 0; };
+static std::array<EditedLayer, 4> g_edited{};
+
 ViewStatus FieldView::prepare(const ViewMemory& m, int width, int height, int extra_left, int extra_top) {
     if (lock(m, width, height) != ViewStatus::Ready) return status_;
     // Native rect placement: the engine's own split (ExtendedViewFrameInfo::
@@ -1738,6 +1804,7 @@ ViewStatus FieldView::lock(const ViewMemory& m, int width, int height, bool any_
     // its own compared probes agree there; otherwise an exact tie is broken by
     // the EWRAM camera (which trails/leads the window by < 16px), and anything
     // else does not resolve. Returns "" or the reason it did not resolve.
+    bool anchored = false;   // (pass 2b) the camera layer is shown and has verified
     auto resolve = [&](int bg) -> const char* {
         auto& wk = work[bg];
         if (!wk.mapped) return wk.fail;
@@ -1916,7 +1983,35 @@ ViewStatus FieldView::lock(const ViewMemory& m, int width, int height, bool any_
                 if (sc.dx != c.dx || sc.dy != c.dy || sc.hw != c.hw || sc.vw != c.vw) continue;
                 if (!sc.covered || sc.mismatched > (strict ? 0 : sc.compared / 32)) continue;
                 allowed = c.compared / 4;
+                g_edited[bg] = {true, m.u16(0x0200C3AC), m.u32(kGame + 0x9D10), c.base_x, c.base_y, c.mismatched};
                 break;
+            }
+        }
+        // (round 51; the user) The same house, Flint
+        // leaving with Fuel: the edited BG2 (the furniture, the debris) then
+        // slides down on its own as the house falls, 1/16 px per frame under a
+        // shake of 4 px, while BG3 (the floor) stands: no layer shares its
+        // camera any more and the margins stayed black for the last 230 frames
+        // of the scene and its fade. Edits proven by the rule above stay proven
+        // from frame to frame while the layer's own origin is the only good
+        // one (the others at least half again as wrong) and moves less than
+        // half a metatile per frame (another origin is a whole one away). The
+        // camera layer has verified by itself (anchored).
+        // MOTHER3_WS_EDITED_DRIFT=0: off.
+        if (c.mismatched > allowed && bg != main_bg_ && anchored) {
+            static const bool drift_on = [] { const char* e = std::getenv("MOTHER3_WS_EDITED_DRIFT"); return !(e && *e == '0'); }();
+            auto& ed = g_edited[bg];
+            const std::uint32_t fc = m.u32(kGame + 0x9D10);
+            if (drift_on && ed.on && ed.room == m.u16(0x0200C3AC) && fc - ed.frame <= 2u && wk.unique && wk.chosen == wk.best &&
+                c.covered && c.mismatched <= c.compared / 4 && c.mismatched <= ed.mismatched + c.compared / 16 &&
+                2 * wk.runner_up >= 3 * c.mismatched && std::abs(c.base_x - ed.base_x) < 8 && std::abs(c.base_y - ed.base_y) < 8) {
+                static std::uint32_t told = 0;
+                if (fc - told > 2u)
+                    std::fprintf(stderr, "[mother3:view] edited bg%d drifts on its own: room=%u base=%d,%d %d/%d probes edited\n",
+                                 bg, unsigned(ed.room), c.base_x, c.base_y, c.mismatched, c.compared);
+                told = fc;
+                allowed = c.mismatched;
+                ed = {true, ed.room, fc, c.base_x, c.base_y, c.mismatched};
             }
         }
         // (round 26, slot 2; the user) The camera layer's state stepped a
@@ -1976,7 +2071,7 @@ ViewStatus FieldView::lock(const ViewMemory& m, int width, int height, bool any_
     // Without an enabled camera layer every enabled BG must lock (as before).
     const unsigned bldcnt = m.io16(0x50);
     auto translucent = [&](int bg) { return ((bldcnt >> 6) & 3) == 1 && (bldcnt & (1u << bg)); };
-    bool anchored = main_bg_ >= 1 && main_bg_ <= 3 && work[main_bg_].enabled;
+    anchored = main_bg_ >= 1 && main_bg_ <= 3 && work[main_bg_].enabled;
     if (anchored) {
         const char* why = resolve(main_bg_);
         if (*why && (held & (1u << main_bg_))) {
@@ -2434,7 +2529,14 @@ ViewStatus FieldView::place(int extra_left, int extra_top) {
         // above the native picture (user report round 10).
         const bool mx = layer.mirror_x && layer.fill_x[0] < 0 && layer.fill_x[1] < 0;
         const bool my = layer.mirror_y && layer.fill_y[0] < 0 && layer.fill_y[1] < 0;
-        map_tiles_[bg] = {layer.loop_x || mx || void_from_[bg] ? 0 : layer.w_use * 2, layer.loop_y || my ? 0 : layer.h_use * 2};
+        // (round 51; the user, on the lightning over the forest) A picture room's sides go
+        // on by its recipe (enable_picture), so its x axis is unbounded as well:
+        // each strike shakes the camera 1-2 px left of the map (HOFS -1), and
+        // the picture's first column showed the map's other side, a line down
+        // the middle of the mirrored forest. MOTHER3_WS_PICTURE_SHAKE=0: old.
+        static const bool picture_shake = [] { const char* e = std::getenv("MOTHER3_WS_PICTURE_SHAKE"); return !(e && *e == '0'); }();
+        const bool px = picture_shake && layer.picture != nullptr;
+        map_tiles_[bg] = {layer.loop_x || mx || px || void_from_[bg] ? 0 : layer.w_use * 2, layer.loop_y || my ? 0 : layer.h_use * 2};
         auto& table = tiles_[bg];
         for (int ty = first_row; ty <= last_row; ++ty) for (int tx = first_col; tx <= last_col; ++tx) {
             std::uint16_t e;
@@ -2456,6 +2558,7 @@ ViewStatus FieldView::place(int extra_left, int extra_top) {
     }
     if (ropeway_) build_ropeway();
     if (tower_) build_tower();
+    build_snout();
     mask_sub_rooms();
     return status_;
 }
@@ -2941,10 +3044,36 @@ bool FieldView::tile(int bg, int hardware_x, int screen_y, std::uint16_t* entry,
         return memo.ok;
     }
     memo.y = 1 << 30;   // filled below once the answer is known
-    const bool ok = tile_lookup(bg, info, wtx, wty, native, entry);
+    bool ok = tile_lookup(bg, info, wtx, wty, native, entry);
+    // (round 51) the shake written in the middle of the frame (row_shift) took
+    // a margin pixel from the map's edge column past the map: one frame with a
+    // bit of black at the end of the output (room 7).
+    if (!ok && !native && (dx || dy)) {
+        const int ox = (info.base_x + hardware_x) >> 3, oy = (info.base_y + screen_y) >> 3;
+        const int mw = map_tiles_[bg][0], mh = map_tiles_[bg][1];
+        if ((!mw || (ox >= 0 && ox < mw)) && (!mh || (oy >= 0 && oy < mh))) ok = past_edge(bg, wtx, wty, entry);
+    }
     memo.y = screen_y; memo.hx = hardware_x; memo.wtx = wtx; memo.native = native;
     memo.ok = ok; memo.host = host_hit_; memo.entry = ok ? *entry : 0;
     return ok;
+}
+// A tile at most one past the map's edge: what the margin shows there, else the
+// map's edge tile reflected. MOTHER3_WS_SHAKE_PAST_MAP=0: none.
+bool FieldView::past_edge(int bg, int wtx, int wty, std::uint16_t* entry) const {
+    static const bool on = [] { const char* e = std::getenv("MOTHER3_WS_SHAKE_PAST_MAP"); return !(e && *e == '0'); }();
+    const int mw = map_tiles_[bg][0], mh = map_tiles_[bg][1];
+    if (!on || (mw && (wtx < -1 || wtx > mw)) || (mh && (wty < -1 || wty > mh))) return false;
+    auto at = [&](int cx, int cy) -> std::uint16_t {
+        const int x = cx - first_col_[bg], y = cy - first_row_[bg];
+        return x < 0 || y < 0 || x >= kColumns || y >= kRows ? kNoEntry : tiles_[bg][y * kColumns + x];
+    };
+    if (const std::uint16_t e = at(wtx, wty); e != kNoEntry) { *entry = e; return true; }
+    const bool fx = mw && (wtx < 0 || wtx >= mw), fy = mh && (wty < 0 || wty >= mh);
+    if (!fx && !fy) return false;
+    const std::uint16_t e = at(!fx ? wtx : wtx < 0 ? 0 : mw - 1, !fy ? wty : wty < 0 ? 0 : mh - 1);
+    if (e == kNoEntry) return false;
+    *entry = std::uint16_t(e ^ (fx ? 0x400u : 0u) ^ (fy ? 0x800u : 0u));
+    return true;
 }
 bool FieldView::tile_lookup(int bg, const FieldLayerInfo& info, int wtx, int wty, bool native,
                             std::uint16_t* entry) const {
@@ -3021,12 +3150,39 @@ bool FieldView::tile_lookup(int bg, const FieldLayerInfo& info, int wtx, int wty
         host_hit_ = true;
         return true;
     }
+    // (round 51) the ship's open door above its block (build_snout); the right
+    // half mirrors the left one
+    if (snout_ && bg == 1 && !native && wty < 40 && wty >= 40 - snout_ && wtx >= 12 && wtx < 20) {
+        const bool right = wtx >= 16;
+        *entry = std::uint16_t(snout_entry_[std::size_t((wty - 40 + snout_) * 4 + (right ? 19 - wtx : wtx - 12))] ^ (right ? 0x400u : 0u));
+        host_hit_ = true;
+        return true;
+    }
     // A native pixel (asked only through native_stale) takes the room map
     // itself, never an edge filler beyond it.
     if (native &&
         ((map_tiles_[bg][0] && (wtx < 0 || wtx >= map_tiles_[bg][0])) ||
-         (map_tiles_[bg][1] && (wty < 0 || wty >= map_tiles_[bg][1]))))
+         (map_tiles_[bg][1] && (wty < 0 || wty >= map_tiles_[bg][1])))) {
+        // (round 51) A shake that carries the picture past the map's own edge
+        // (room 7, the mine blows up with the camera at the map's left edge:
+        // 1-3 px): the hardware shows the map's other side there, a strip that
+        // flickers beside the shaking room. It takes what the margin shows at
+        // that spot, else the map's edge tile reflected. At most one tile past
+        // the edge, only for the columns and rows of a shake (shaken_).
+        // MOTHER3_WS_SHAKE_PAST_MAP=0: the hardware's.
+        if (shaken_[std::size_t(bg)] && past_edge(bg, wtx, wty, entry)) return true;
+        // Audit: the hardware's far side of the map stays in the picture here.
+        static const int level = [] { const char* e = std::getenv("MOTHER3_WS_ACTOR_AUDIT"); return e ? std::atoi(e) : 0; }();
+        if (level >= 2 && map_tiles_[bg][0] && (wtx < 0 || wtx >= map_tiles_[bg][0])) {
+            static std::uint32_t told = 0;
+            const std::uint32_t fc = memory_.u32(kGame + 0x9D10);
+            if (fc != told)
+                std::fprintf(stderr, "[mother3:audit2] picture column beyond the map: bg%d col %d of %d room=%u base=%d,%d frame=%u\n", bg, wtx,
+                             map_tiles_[bg][0], unsigned(memory_.u16(0x0200C3AC)), info.base_x, info.base_y, unsigned(fc));
+            told = fc;
+        }
         return false;
+    }
     // (round 23) Hinawa's grave: right of its map, the authored scenery.
     if (grave_ && wtx >= 32 && wtx < 64 && wty >= 0 && wty < 64) {
         const std::size_t i = std::size_t(wty * 32 + (wtx - 32));
@@ -3179,6 +3335,7 @@ void FieldView::row_shift(int bg, int screen_y, int* dx, int* dy, int* hs, int* 
 int FieldView::native_stale(int bg, int screen_y, int* left, int* right) const {
     if (!left || !right) return 0;
     *left = *right = 0;
+    if (bg >= 0 && bg < 4) shaken_[std::size_t(bg)] = false;
     if (status_ != ViewStatus::Ready || bg < 1 || bg > 3 || !layers_[bg].active ||
         screen_y < 0 || screen_y >= 160)
         return 0;
@@ -3208,6 +3365,7 @@ int FieldView::native_stale(int bg, int screen_y, int* left, int* right) const {
         }
     }
     const int wy = screen_y + vs;
+    shaken_[std::size_t(bg)] = true;
     if (wy < 0 || wy >= 22 * 8) { *left = 240; return 1; }
     *left = std::clamp(-hs, 0, 240);
     *right = std::clamp(hs + 240 - 256, 0, 240);
